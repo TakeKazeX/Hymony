@@ -58,23 +58,26 @@ class Hymony : Application() {
 }
 
 /**
- * What a device says it is, as four bits of its advertisement. Huawei Share draws 3, 4, 5 and 8 with their own
- * icons and everything else as a phone; 11 and 12 come from the wider Harmony device list.
+ * What a device says it is. Huawei Share only marks devices whose advertisement has the types 0, 3, 4, 5 or 8, so every
+ * type is [shown] to it as one of these. The [code] is for Hymony.
  */
-enum class DeviceType(val code: Int, val label: String, @DrawableRes val icon: Int) {
+enum class DeviceType(val code: Int, val label: String, @DrawableRes val icon: Int, val shown: Int = code) {
     PHONE(0, "手机", R.drawable.ic_type_phone),
     TABLET(5, "平板", R.drawable.ic_type_tablet),
     COMPUTER(3, "电脑", R.drawable.ic_type_computer),
-    DESKTOP(11, "台式电脑", R.drawable.ic_type_computer),
-    LAPTOP(12, "笔记本电脑", R.drawable.ic_type_computer),
+    /** The name is kept in the settings of devices that shared something. */
+    APPLE(1, "iPhone", R.drawable.ic_type_iphone, 0),
+    IPAD(2, "iPad", R.drawable.ic_type_ipad, 5),
+    MAC(7, "Mac", R.drawable.ic_type_mac, 3),
     TV(4, "电视", R.drawable.ic_type_tv),
-    CAR(8, "车机", R.drawable.ic_type_car),
-    /** Hymony on iOS. Huawei Share has no code for it, so this device cannot pass for one. */
-    APPLE(-1, "苹果设备", R.drawable.ic_type_apple);
+    CAR(8, "车机", R.drawable.ic_type_car);
+
+    /** Like Huawei Share, only phones and tablets are offered links; others get the text as a file. */
+    val links get() = this in setOf(PHONE, TABLET, APPLE, IPAD, MAC)
 
     companion object {
-        /** What this device can say it is. */
-        val own = entries - APPLE
+        /** Reads a kept type. Earlier versions told desktops and laptops apart. */
+        fun named(name: String) = if (name == "DESKTOP" || name == "LAPTOP") COMPUTER else valueOf(name)
     }
 }
 
@@ -210,7 +213,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     val state = MutableStateFlow(TransferState(access = addresses.mode,
         audience = prefs.getString(AUDIENCE, null)?.let(Audience::valueOf) ?: Audience.NOBODY,
         until = prefs.getLong(UNTIL, 0), shared = devices.all(),
-        type = prefs.getString(TYPE, null)?.let(DeviceType::valueOf) ?: DeviceType.PHONE,
+        type = prefs.getString(TYPE, null)?.let(DeviceType::named) ?: DeviceType.PHONE,
         fixed = prefs.getBoolean(FIXED, true), tuned = prefs.getBoolean(TUNED, true),
         hidden = prefs.getBoolean(HIDDEN, false), style = prefs.getString(STYLE, null)?.let(Style::valueOf) ?: styles.first(),
         live = prefs.getString(LIVE, null)?.let(LiveMode::valueOf) ?: LiveMode.CONVERT))
@@ -629,8 +632,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     private fun start(job: Queued) {
         val (peer, chosen) = job
         running = job
-        // Like Huawei Share, only phones and tablets are offered links; others get the text as a file.
-        val link = chosen.first().text?.takeIf { peer.type in setOf(null, DeviceType.PHONE, DeviceType.TABLET, DeviceType.APPLE) }?.let(Link::of)
+        val link = chosen.first().text?.takeIf { peer.type?.links != false }?.let(Link::of)
         state.update {
             it.copy(transfer = Transfer(true, peer.name, chosen.map(Picked::name),
                 chosen.sumOf(Picked::size), Phase.PREPARING, peer.id, link = link?.url), outcomes = it.outcomes - peer.id)

@@ -114,10 +114,12 @@ private fun Badge(icon: ImageVector, size: Dp = 56.dp, fill: Color = MiuixTheme.
  * with a margin, so they fill more of the badge.
  */
 @Composable
-internal fun TypeBadge(type: DeviceType?, size: Dp = 56.dp, avatar: Bitmap? = null) {
+internal fun TypeBadge(type: DeviceType?, size: Dp = 56.dp, avatar: Bitmap? = null, selected: Boolean = false) {
     if (avatar != null) return Portrait(avatar, type, size)
-    Box(Modifier.size(size).clip(CircleShape).background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)), Alignment.Center) {
-        Icon(painterResource((type ?: DeviceType.PHONE).icon), null, Modifier.size(size * 0.86f), MiuixTheme.colorScheme.primary)
+    val primary = MiuixTheme.colorScheme.primary
+    Box(Modifier.size(size).clip(CircleShape).background(if (selected) primary else primary.copy(alpha = 0.12f)), Alignment.Center) {
+        Icon(painterResource((type ?: DeviceType.PHONE).icon), null, Modifier.size(size * 0.86f),
+            if (selected) MiuixTheme.colorScheme.onPrimary else primary)
     }
 }
 

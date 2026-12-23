@@ -88,14 +88,16 @@ internal class BleController(
         val record = result.scanRecord ?: return
         // The search for receivers hears more than the quiet scan in [listen], so an open app answers at once.
         hear(record)
+        val services = record.serviceUuids.orEmpty().map { (it.uuid.mostSignificantBits ushr 32).toInt() }
         val primary = record.getManufacturerSpecificData(0x27d) ?: record.getManufacturerSpecificData(0x9c6)
-        val beacon = primary?.let { Radio.parse(it, record.getServiceData(share)) }
+        val beacon = primary?.let { Radio.parse(it, record.getServiceData(share), services) }
             ?: record.getServiceData(range)?.let(Radio::compact)
-            ?: Radio.apple(record.serviceUuids.orEmpty().map { (it.uuid.mostSignificantBits ushr 32).toInt() }, record.deviceName)
+            ?: Radio.apple(services, record.deviceName)
             ?: return
         val last = found[beacon.id]
         val label = beacon.name ?: last?.peer?.name ?: "鸿蒙 Harmony ${beacon.type?.label ?: "设备"} · ${beacon.id.takeLast(4)}"
-        val peer = Peer(beacon.id, label, beacon.type)
+        // The exact type comes with the name.
+        val peer = Peer(beacon.id, label, if (beacon.name == null) last?.peer?.type ?: beacon.type else beacon.type)
         found[peer.id] = Seen(peer, result.device, SystemClock.elapsedRealtime())
         if (peer != last?.peer) publish()
     }
@@ -160,7 +162,8 @@ internal class BleController(
             AdvertiseData.Builder().addServiceData(share, Radio.special(identity)).build()
     } else {
         AdvertiseData.Builder().addManufacturerData(0x27d, Radio.announce(identity, type, isScanning, isAdvertising)).build() to
-            AdvertiseData.Builder().addServiceData(share, Radio.response(Radio.label(name), avatar.isNotEmpty())).build()
+            AdvertiseData.Builder().addServiceData(share, Radio.response(Radio.label(name, type), avatar.isNotEmpty()))
+                .apply { Radio.mark(type)?.let { addServiceUuid(ParcelUuid(uuid("%04x".format(it)))) } }.build()
     }
 
     fun present(identity: Identity, type: DeviceType) {

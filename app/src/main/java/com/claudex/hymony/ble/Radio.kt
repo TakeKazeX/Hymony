@@ -31,12 +31,19 @@ internal object Radio {
         return blocks(primary, 9)[0]?.takeIf { it.size == 6 }?.let(HexFormat.of().withUpperCase()::formatHex)
     }
 
-    fun parse(primary: ByteArray, response: ByteArray?): Beacon? {
+    /** The service id that tells other devices with Hymony the exact type, which the advertisement cannot. */
+    fun mark(type: DeviceType): Int? = (0x4800 or type.code).takeIf { type.shown != type.code }
+
+    /** [services] are the 16-bit ids next to the [response]. */
+    fun parse(primary: ByteArray, response: ByteArray?, services: List<Int> = emptyList()): Beacon? {
         if (primary.size < 9 || primary[0].toInt() != 14) return null
         if (primary[6].toInt() and 1 == 0 || primary[8].toInt() and 1 == 0) return null
         val values = blocks(primary, 9) + if (response?.firstOrNull()?.toInt() == 15) blocks(response, 1) else emptyMap()
         val id = values[0]?.takeIf { it.size == 6 } ?: return null
-        val kind = DeviceType.entries.find { it.code == primary[1].toInt() and 15 }
+        val code = primary[1].toInt() and 15
+        // Earlier versions of Hymony send 11 for desktops and 12 for laptops.
+        val kind = if (code == 11 || code == 12) DeviceType.COMPUTER
+            else DeviceType.entries.run { find { mark(it) in services } ?: find { it.code == code } }
         return Beacon(HexFormat.of().formatHex(id), values[2]?.let(::text) ?: values[3]?.let(::text), kind)
     }
 
@@ -55,25 +62,32 @@ internal object Radio {
 
     /**
      * Hymony on iOS, where apps can only advertise 16-bit service ids and a name. Three of the [services] hold the first
-     * six bytes of its id, low byte first.
+     * six bytes of its id, low byte first, and one its type as Huawei Share knows it.
      */
     fun apple(services: List<Int>, name: String?): Beacon? {
-        if (services.size != 6 || services[0] != 0xfe35 || services[1] != 0x903e || services[5] != 0x0300) return null
+        if (services.size != 6 || services[0] != 0xfe35 || services[1] and 0xf0ff != 0x903e || services[5] != 0x0300) return null
         val id = services.subList(2, 5).flatMap { listOf(it.toByte(), (it shr 8).toByte()) }.toByteArray()
-        return Beacon(HexFormat.of().formatHex(id), name?.trim()?.takeIf(String::isNotEmpty), DeviceType.APPLE)
+        val type = when (services[1] shr 8 and 15) {
+            DeviceType.PHONE.code -> DeviceType.APPLE
+            DeviceType.TABLET.code -> DeviceType.IPAD
+            DeviceType.COMPUTER.code -> DeviceType.MAC
+            else -> null
+        }
+        return Beacon(HexFormat.of().formatHex(id), name?.trim()?.takeIf(String::isNotEmpty), type)
     }
 
     fun announce(identity: Identity, type: DeviceType, search: Boolean, receive: Boolean): ByteArray {
         val data = bytes(1, 0, 1)
         val idle = ByteArray(3)
-        return bytes(14, 0x90 or type.code, 0x82) + (if (search) data else idle) +
+        return bytes(14, 0x90 or type.shown, 0x82) + (if (search) data else idle) +
             (if (receive) data else idle) + bytes(6) + identity.id + bytes(39) + identity.contact
     }
 
-    /** The scan response leaves 23 bytes for the name. */
-    fun label(name: String): String {
+    /** The scan response leaves 23 bytes for the name, or four less next to a [mark]. */
+    fun label(name: String, type: DeviceType = DeviceType.PHONE): String {
+        val limit = if (mark(type) == null) 23 else 19
         var end = name.length
-        while (name.substring(0, end).toByteArray().size > 23) end = name.offsetByCodePoints(end, -1)
+        while (name.substring(0, end).toByteArray().size > limit) end = name.offsetByCodePoints(end, -1)
         return name.substring(0, end).trim()
     }
 

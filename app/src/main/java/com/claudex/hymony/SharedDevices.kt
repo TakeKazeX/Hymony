@@ -55,7 +55,7 @@ internal class SharedDevices(context: Context) {
     fun all(): List<SharedDevice> = prefs.all.map { (id, value) ->
         val entry = JSONObject(value as String)
         val ids = entry.optJSONArray("ids")?.let { list -> List(list.length(), list::getString) }.orEmpty()
-        SharedDevice(setOf(id) + ids, entry.getString("name"), entry.optString("type").ifEmpty { null }?.let(DeviceType::valueOf),
+        SharedDevice(setOf(id) + ids, entry.getString("name"), entry.optString("type").ifEmpty { null }?.let(DeviceType::named),
             entry.getLong("time"), entry.optString("key"),
             entry.optString("trust").ifEmpty { null }?.let(Trust::valueOf) ?: Trust.ASK, entry.optLong("until"))
     }.sortedByDescending(SharedDevice::time)

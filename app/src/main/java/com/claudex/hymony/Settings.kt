@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -16,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -158,17 +161,28 @@ internal fun TypeSheet(show: Boolean, state: TransferState, session: Transfers, 
     GlassBottomSheet(show = show, backdrop = backdrop, onDismissRequest = close, title = "设备类型") { padding ->
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 24.dp)) {
             GlassCard(Modifier.fillMaxWidth()) {
-                DeviceType.own.forEach { type ->
-                    RadioButtonPreference(title = type.label,
-                        summary = if (type == DeviceType.CAR) "对方可能只允许发送部分类型的文件" else null,
-                        selected = type == state.type, enabled = !state.busy,
-                        startAction = { TypeBadge(type, 44.dp) }, radioButtonLocation = RadioButtonLocation.End,
-                        onClick = {
-                            session.select(type)
-                            close()
-                        })
+                Column(Modifier.padding(8.dp).selectableGroup()) {
+                    DeviceType.entries.chunked(4).forEach { row ->
+                        Row {
+                            row.forEach { type ->
+                                val selected = type == state.type
+                                Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                                    .selectable(selected, enabled = !state.busy, role = Role.RadioButton) {
+                                        session.select(type)
+                                        close()
+                                    }.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    TypeBadge(type, selected = selected)
+                                    Text(type.label, Modifier.padding(top = 6.dp), maxLines = 1, style = MiuixTheme.textStyles.footnote1,
+                                        color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface)
+                                }
+                            }
+                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
                 }
             }
+            Text("设置头像后，部分华为设备只显示头像，不显示设备类型。设为车机时，对方可能只允许发送部分类型的文件。",
+                Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = faint, style = MiuixTheme.textStyles.footnote1)
         }
     }
 
