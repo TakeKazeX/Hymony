@@ -68,7 +68,14 @@ enum class DeviceType(val code: Int, val label: String, @DrawableRes val icon: I
     DESKTOP(11, "台式电脑", R.drawable.ic_type_computer),
     LAPTOP(12, "笔记本电脑", R.drawable.ic_type_computer),
     TV(4, "电视", R.drawable.ic_type_tv),
-    CAR(8, "车机", R.drawable.ic_type_car)
+    CAR(8, "车机", R.drawable.ic_type_car),
+    /** Hymony on iOS. Huawei Share has no code for it, so this device cannot pass for one. */
+    APPLE(-1, "苹果设备", R.drawable.ic_type_apple);
+
+    companion object {
+        /** What this device can say it is. */
+        val own = entries - APPLE
+    }
 }
 
 /** [type] is null when the device does not say. */
@@ -623,7 +630,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         val (peer, chosen) = job
         running = job
         // Like Huawei Share, only phones and tablets are offered links; others get the text as a file.
-        val link = chosen.first().text?.takeIf { peer.type in setOf(null, DeviceType.PHONE, DeviceType.TABLET) }?.let(Link::of)
+        val link = chosen.first().text?.takeIf { peer.type in setOf(null, DeviceType.PHONE, DeviceType.TABLET, DeviceType.APPLE) }?.let(Link::of)
         state.update {
             it.copy(transfer = Transfer(true, peer.name, chosen.map(Picked::name),
                 chosen.sumOf(Picked::size), Phase.PREPARING, peer.id, link = link?.url), outcomes = it.outcomes - peer.id)

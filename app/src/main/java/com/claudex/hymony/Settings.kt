@@ -158,7 +158,7 @@ internal fun TypeSheet(show: Boolean, state: TransferState, session: Transfers, 
     GlassBottomSheet(show = show, backdrop = backdrop, onDismissRequest = close, title = "设备类型") { padding ->
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(padding).padding(bottom = 24.dp)) {
             GlassCard(Modifier.fillMaxWidth()) {
-                DeviceType.entries.forEach { type ->
+                DeviceType.own.forEach { type ->
                     RadioButtonPreference(title = type.label,
                         summary = if (type == DeviceType.CAR) "对方可能只允许发送部分类型的文件" else null,
                         selected = type == state.type, enabled = !state.busy,

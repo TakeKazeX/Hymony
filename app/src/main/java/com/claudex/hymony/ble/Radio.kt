@@ -53,6 +53,16 @@ internal object Radio {
         return Beacon(HexFormat.of().formatHex(id), name, null)
     }
 
+    /**
+     * Hymony on iOS, where apps can only advertise 16-bit service ids and a name. Three of the [services] hold the first
+     * six bytes of its id, low byte first.
+     */
+    fun apple(services: List<Int>, name: String?): Beacon? {
+        if (services.size != 6 || services[0] != 0xfe35 || services[1] != 0x903e || services[5] != 0x0300) return null
+        val id = services.subList(2, 5).flatMap { listOf(it.toByte(), (it shr 8).toByte()) }.toByteArray()
+        return Beacon(HexFormat.of().formatHex(id), name?.trim()?.takeIf(String::isNotEmpty), DeviceType.APPLE)
+    }
+
     fun announce(identity: Identity, type: DeviceType, search: Boolean, receive: Boolean): ByteArray {
         val data = bytes(1, 0, 1)
         val idle = ByteArray(3)

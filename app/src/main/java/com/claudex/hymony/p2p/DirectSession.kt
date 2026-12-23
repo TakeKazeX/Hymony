@@ -72,7 +72,8 @@ internal class DirectSession(
         var failure: String? = null
         try {
             listener.bind(InetSocketAddress(local, 0), 1)
-            listener.soTimeout = 20000
+            // The user of an iPhone first has to allow it to join the group.
+            listener.soTimeout = if (sender != null) 45000 else 20000
             bound(listener.localPort)
             listener.accept().use { peer ->
                 socket = peer

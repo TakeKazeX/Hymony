@@ -10,7 +10,7 @@ import java.util.HexFormat
 class DeviceTypeTest {
     @Test fun announcedTypeIsReadBack() {
         val identity = Identity()
-        for (type in DeviceType.entries) {
+        for (type in DeviceType.own) {
             val frame = Radio.announce(identity, type, search = false, receive = true)
             assertEquals(24, frame.size)
             assertEquals(type, Radio.parse(frame, null)?.type)
@@ -23,6 +23,16 @@ class DeviceTypeTest {
         assertEquals("一二三四五六七", name)
         for (nickname in listOf(false, true))
             assertEquals(name, Radio.parse(frame, Radio.response(name, nickname))?.name)
+    }
+
+    @Test fun appleDeviceIsReadFromItsServices() {
+        val services = listOf(0xfe35, 0x903e, 0xb2a1, 0xd4c3, 0xf6e5, 0x0300)
+        val beacon = Radio.apple(services, "iPhone")!!
+        assertEquals("a1b2c3d4e5f6", beacon.id)
+        assertEquals("iPhone", beacon.name)
+        assertEquals(DeviceType.APPLE, beacon.type)
+        assertNull(Radio.apple(services.dropLast(1), "iPhone"))
+        assertNull(Radio.apple(listOf(0xfe35), "iPhone"))
     }
 
     @Test fun seekerIsNamedAsInItsHandshake() {

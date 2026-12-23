@@ -90,7 +90,9 @@ internal class BleController(
         hear(record)
         val primary = record.getManufacturerSpecificData(0x27d) ?: record.getManufacturerSpecificData(0x9c6)
         val beacon = primary?.let { Radio.parse(it, record.getServiceData(share)) }
-            ?: record.getServiceData(range)?.let(Radio::compact) ?: return
+            ?: record.getServiceData(range)?.let(Radio::compact)
+            ?: Radio.apple(record.serviceUuids.orEmpty().map { (it.uuid.mostSignificantBits ushr 32).toInt() }, record.deviceName)
+            ?: return
         val last = found[beacon.id]
         val label = beacon.name ?: last?.peer?.name ?: "鸿蒙 Harmony ${beacon.type?.label ?: "设备"} · ${beacon.id.takeLast(4)}"
         val peer = Peer(beacon.id, label, beacon.type)
