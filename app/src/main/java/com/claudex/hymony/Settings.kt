@@ -234,8 +234,8 @@ private fun TrustChoices(current: Trust, padding: PaddingValues, choose: (Trust)
             Modifier.padding(horizontal = 16.dp, vertical = 12.dp), color = faint, style = MiuixTheme.textStyles.footnote1)
     }
 
-/** Something that cannot be undone, which [action] names and [run] does. */
-internal class Question(val title: String, val summary: String, val action: String, val run: () -> Unit)
+internal class Question(val title: String, val summary: String, val action: String,
+                        val role: GlassDialogButtonRole = GlassDialogButtonRole.Destructive, val run: () -> Unit)
 
 @Composable
 internal fun QuestionDialog(question: Question?, backdrop: LayerBackdrop, close: () -> Unit) {
@@ -248,7 +248,7 @@ internal fun QuestionDialog(question: Question?, backdrop: LayerBackdrop, close:
             GlassDialogButton({
                 question?.run?.invoke()
                 close()
-            }, Modifier.weight(1f), role = GlassDialogButtonRole.Destructive) { Text(shown?.action.orEmpty()) }
+            }, Modifier.weight(1f), role = shown?.role ?: GlassDialogButtonRole.Destructive) { Text(shown?.action.orEmpty()) }
         }
     }
 }

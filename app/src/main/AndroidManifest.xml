@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- BLE 扫描/广播/连接 -->
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
@@ -62,6 +63,16 @@
             android:taskAffinity="" android:excludeFromRecents="true" />
         <service android:name=".TransferService" android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <service android:name=".SharingFunctionService" android:exported="true"
+            tools:targetApi="36"
+            android:enabled="@bool/app_functions_enabled"
+            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE">
+            <property android:name="android.app.appfunctions.schema" android:value="app_functions_schema.xsd" />
+            <property android:name="android.app.appfunctions.v2" android:value="sharing_functions.xml" />
+            <intent-filter>
+                <action android:name="android.app.appfunctions.AppFunctionService" />
+            </intent-filter>
+        </service>
         <receiver android:name=".Revival" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -100,5 +111,7 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <activity-alias android:name=".FunctionActivity" android:targetActivity=".MainActivity"
+            android:exported="false" />
     </application>
 </manifest>

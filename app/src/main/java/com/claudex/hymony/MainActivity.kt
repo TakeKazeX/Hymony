@@ -16,12 +16,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 
 class MainActivity : ComponentActivity() {
     private val session get() = (application as Hymony).transfers
+    internal var functionRequest by mutableStateOf<Intent?>(null)
     /** The device tapped before any file was chosen. */
     private var target: String? = null
     private val permission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -68,6 +69,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    fun setAudience(audience: Audience) {
+        session.select(audience)
+        if (audience != Audience.NOBODY && !session.granted()) resolve(Blocker.PERMISSION)
+    }
+
     fun resolve(blocker: Blocker) = when (blocker) {
         Blocker.PERMISSION -> permission.launch(Transfers.permissions + POST_NOTIFICATIONS)
         Blocker.BLUETOOTH -> open(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
@@ -97,6 +103,10 @@ class MainActivity : ComponentActivity() {
         .putExtra(Settings.EXTRA_APP_PACKAGE, packageName).putExtra(Settings.EXTRA_CHANNEL_ID, VISIBLE))
 
     private fun share(intent: Intent) {
+        if (intent.component?.className == FUNCTION_ACTIVITY) {
+            functionRequest = intent
+            return
+        }
         val files = when (intent.action) {
             Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
             Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()

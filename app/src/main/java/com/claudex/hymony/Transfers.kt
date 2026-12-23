@@ -315,13 +315,17 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     private val resting get() = !power.isInteractive && ble.isIdle && !state.value.busy && state.value.queue.isEmpty()
 
     @SuppressLint("MissingPermission")
+    internal fun blocker() = when {
+        !granted() -> Blocker.PERMISSION
+        !bluetooth.isEnabled -> Blocker.BLUETOOTH
+        !wifi.isWifiEnabled -> Blocker.WIFI
+        else -> null
+    }
+
+    internal val scanning get() = ble.isScanning
+
     fun refresh(startable: Boolean = foreground) {
-        val blocker = when {
-            !granted() -> Blocker.PERMISSION
-            !bluetooth.isEnabled -> Blocker.BLUETOOTH
-            !wifi.isWifiEnabled -> Blocker.WIFI
-            else -> null
-        }
+        val blocker = blocker()
         val systemName = systemName()
         ble.name = prefs.getString(NAME, null) ?: systemName
         if (blocker == Blocker.BLUETOOTH) ble.shutdown()

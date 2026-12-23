@@ -158,6 +158,34 @@ internal fun App(session: Transfers, activity: MainActivity) {
     var naming by remember { mutableStateOf(false) }
     var portraying by remember { mutableStateOf(false) }
     var question by remember { mutableStateOf<Question?>(null) }
+    LaunchedEffect(activity.functionRequest) {
+        val request = activity.functionRequest ?: return@LaunchedEffect
+        activity.functionRequest = null
+        while (stack.size > 1) stack.removeAt(stack.lastIndex)
+        target = null
+        typing = false
+        listing = false
+        naming = false
+        portraying = false
+        question = null
+        session.closeAlbums()
+        when (request.action) {
+            Intent.ACTION_SEND -> session.choose(request.getStringExtra(Intent.EXTRA_TEXT)!!)
+            PICK_CONTENT -> activity.pick(Source.valueOf(request.getStringExtra(Intent.EXTRA_TEXT)!!))
+            RECEIVE_MODE -> {
+                val mode = Audience.valueOf(request.getStringExtra(Intent.EXTRA_TEXT)!!)
+                question = Question("更改接收范围？", when (mode) {
+                    Audience.NOBODY -> "关闭接收后，附近设备将找不到本机。"
+                    Audience.SHARED -> "只允许分享过的设备发现本机。"
+                    Audience.SHORT -> "允许附近所有人发现本机，10 分钟后仅限分享过的设备，没有记录时关闭接收。"
+                    Audience.EVERYONE -> "允许附近所有人发现本机，直到你手动更改接收范围。"
+                }, "确定", GlassDialogButtonRole.Primary) {
+                    if (session.state.value.busy) session.notice("传输结束后才能更改接收范围")
+                    else activity.setAudience(mode)
+                }
+            }
+        }
+    }
     val portrait = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri != null) stack.add(Route.Crop(uri.toString()))
     }
@@ -219,7 +247,7 @@ private fun Home(state: TransferState, session: Transfers, activity: MainActivit
             state.blocker?.let { blocker ->
                 item(key = "blocker") { BlockerCard(blocker) { activity.resolve(blocker) } }
             }
-            item(key = "self") { SelfCard(state, session, activity, page) }
+            item(key = "self") { SelfCard(state, activity, page) }
             item(key = "files") {
                 if (state.files.isEmpty()) PickTiles(card) { activity.pick(it) }
                 else FilesCard(state, session)
@@ -246,7 +274,7 @@ private fun Home(state: TransferState, session: Transfers, activity: MainActivit
 
 /** How others see this device, and who does. */
 @Composable
-private fun SelfCard(state: TransferState, session: Transfers, activity: MainActivity, page: LayerBackdrop) = Card(card) {
+private fun SelfCard(state: TransferState, activity: MainActivity, page: LayerBackdrop) = Card(card) {
     GlassDropdownPreference(title = state.name, backdrop = page, enabled = !state.busy, showValue = false,
         startAction = { TypeBadge(state.type, 48.dp, state.avatar) },
         summary = when (state.audience) {
@@ -256,10 +284,7 @@ private fun SelfCard(state: TransferState, session: Transfers, activity: MainAct
             Audience.EVERYONE -> "所有人可以发现"
         },
         items = Audience.entries.map(Audience::label), selectedIndex = state.audience.ordinal,
-        onSelectedIndexChange = {
-            session.select(Audience.entries[it])
-            if (it != 0 && !session.granted()) activity.resolve(Blocker.PERMISSION)
-        })
+        onSelectedIndexChange = { activity.setAudience(Audience.entries[it]) })
 }
 
 @Composable

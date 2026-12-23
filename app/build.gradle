@@ -1,5 +1,6 @@
 plugins {
     id 'com.android.application'
+    id 'com.google.devtools.ksp'
     id 'org.jetbrains.kotlin.plugin.compose'
     id 'org.jetbrains.kotlin.plugin.serialization'
 }
@@ -41,7 +42,7 @@ android {
         minSdk 34
         targetSdk 37
         versionCode commitCount
-        versionName "0.1.0"
+        versionName "0.1.1"
         ndk {
             abiFilters 'arm64-v8a', 'x86_64'
         }
@@ -86,6 +87,8 @@ android {
 }
 
 dependencies {
+    implementation 'androidx.appfunctions:appfunctions:1.0.0'
+    ksp 'androidx.appfunctions:appfunctions-compiler:1.0.0'
     implementation 'top.yukonga.miuix.kmp:miuix-ui:0.9.5-rc06'
     implementation 'top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc06'
     implementation 'top.yukonga.miuix.kmp:miuix-glass:0.9.5-rc06'

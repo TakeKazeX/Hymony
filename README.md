@@ -24,6 +24,31 @@ Hymony 是 Android 14 及以上设备的鸿蒙 Harmony 分享互传客户端，�
 - **加密**　与支持的华为设备互传时，传输命令和文件内容用 AES-128-GCM 加密，密钥由接收方每次随机生成。文件名清单、缩略图、头像和链接内容不在其中，与华为分享一致，由 Wi-Fi 直连自身的加密保护。对方版本较旧（DTCP 低于 801）时，发给它的文件内容不加密。加密不验证对方身份。
 - **通知样式**　在设置中选择。超级岛需要 HyperOS 3 及以上，且系统允许本应用显示焦点通知，未获小米授权时须用 HyperTweak 等模块解除限制。实况通知使用 Android 的 `ProgressStyle` 和状态栏短文本，需要 Android 16 QPR2（API 36.1）及以上。HyperOS 会用实况通知覆盖岛数据，因此两者只能选一种。完成状态会一直保留，直到打开或清除。支持超级岛的设备默认使用超级岛，其他设备默认使用实况通知，系统版本不足时使用普通通知。
 
+## Android AppFunctions
+
+在支持 AppFunctions 的 Android 16 及以上设备上，获得系统授权的助手可以调用以下功能。Android 14 和 15 仍可照常使用应用和系统分享菜单。
+
+| 可以这样问 | 函数 | 行为 |
+| --- | --- | --- |
+| “Hymony 传到多少了？” | `getSharingStatus` | 查询当前或最近一次传输的方向、阶段、进度、排队数量，以及接收范围、临时可见截止时间、服务运行状态和权限或无线连接问题。 |
+| “附近有哪些鸿蒙分享设备？” | `listNearbyDevices` | 返回搜索状态和附近设备的显示名称。未在搜索时，助手可打开返回的 `openScanner`，在首页开始搜索后再查。 |
+| “用 Hymony 把这条链接发到手机上” | `prepareTextShare` | 打开文字或链接预览，核对后轻点设备发送。 |
+| “用 Hymony 发一个文件夹” | `pickForSharing` | 打开照片和视频、相册、文件或文件夹选择器，选好后轻点设备发送。 |
+| “让附近的人能发现我十分钟” | `requestReceiveMode` | 在 Hymony 中确认后更改接收范围，支持首页的全部四种模式。 |
+
+查询不会主动开启搜索。后三项返回一次性的打开操作，调用成功只表示操作已准备好。助手不能通过这些函数自动发送、代为接受文件或设置自动接收。具体能否通过语音或对话使用，取决于助手的接入和授权，参见 [Google AppFunctions 说明](https://developer.android.com/ai/appfunctions)。
+
+在支持 `cmd app_function` 的设备上，可通过 ADB 检查注册结果、查询状态和打开分享预览。
+
+```sh
+adb shell cmd app_function list-app-functions --package com.claudex.hymony
+adb shell cmd app_function execute-app-function --package com.claudex.hymony \
+  --function com.claudex.hymony.SharingFunctions#getSharingStatus --parameters '{}'
+adb shell "cmd app_function execute-app-function --package com.claudex.hymony \
+  --function com.claudex.hymony.SharingFunctions#prepareTextShare \
+  --parameters '{\"text\":\"https://example.org\"}' --pending-intent-path property/androidAppfunctionsReturnValue"
+```
+
 ## 直连授权
 
 应用默认不需要任何特权。建立 Wi-Fi Direct 组后，应用从组网卡的 IPv6 链路本地地址换算出传输所需的硬件地址。个别设备的链路本地地址不由硬件地址生成，提示无法获取直连地址时，在设置的「直连备用授权」中选择 Shizuku 或 Root。对方已经建好直连组时由本机加入。车机等设备只接受它为本机指定的地址，没有 Root 时，Hymony 会记住对方的直连组，下次先加入该组，再按华为分享的链路复用流程上报本机的实际地址。首次向这类设备发送时会自动重连一次；首次从这类设备接收时会提示在对方设备上再发送一次。复用不成功时才需要选择 Root。切换回「不使用」会停止应用使用特权，已授予的权限须在相应管理器中撤销。
@@ -46,7 +71,7 @@ Hymony 是 Android 14 及以上设备的鸿蒙 Harmony 分享互传客户端，�
 
 ## 构建
 
-版本号为 `0.1.0`，`versionCode` 取 `git rev-list --count HEAD` 的结果。请使用完整克隆，浅克隆先执行 `git fetch --unshallow`。从不带 `.git` 的源码包构建时，在 Gradle 命令后追加 `-PcommitCount=N`，将 N 替换为该版本的提交数。
+版本号为 `0.1.1`，`versionCode` 取 `git rev-list --count HEAD` 的结果。请使用完整克隆，浅克隆先执行 `git fetch --unshallow`。从不带 `.git` 的源码包构建时，在 Gradle 命令后追加 `-PcommitCount=N`，将 N 替换为该版本的提交数。
 
 使用 JDK 21、Android SDK 37.2 和工程自带的 Gradle 9.9.4 Wrapper，设置好 `ANDROID_HOME` 后在根目录执行。
 
