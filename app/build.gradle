@@ -1,0 +1,104 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
+    id 'org.jetbrains.kotlin.plugin.serialization'
+}
+
+def localProperties = new Properties()
+def localFile = rootProject.file('local.properties')
+if (localFile.exists()) {
+    localFile.withInputStream { localProperties.load(it) }
+}
+def signingPath = localProperties.getProperty('SIGNING_PROPERTIES')
+
+def commitCount
+if (rootProject.file('.git').exists()) {
+    def history = providers.exec {
+        workingDir rootProject.projectDir
+        commandLine 'git', 'rev-parse', '--is-shallow-repository'
+    }
+    if (history.standardOutput.asText.get().trim() == 'true') {
+        throw new GradleException('Full Git history required for versionCode. Run git fetch --unshallow.')
+    }
+    commitCount = providers.exec {
+        workingDir rootProject.projectDir
+        commandLine 'git', 'rev-list', '--count', 'HEAD'
+    }.standardOutput.asText.get().trim().toInteger()
+} else {
+    commitCount = providers.gradleProperty('commitCount').get().toInteger()
+}
+
+android {
+    namespace 'com.claudex.hymony'
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+
+    defaultConfig {
+        applicationId "com.claudex.hymony"
+        minSdk 34
+        targetSdk 37
+        versionCode commitCount
+        versionName "0.1.0"
+        ndk {
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+    }
+
+    signingConfigs {
+        if (signingPath) {
+            release {
+                def keys = new Properties()
+                rootProject.file(signingPath).withInputStream { keys.load(it) }
+                storeFile rootProject.file(keys.KEYSTORE_PATH)
+                storePassword keys.KEYSTORE_PASS
+                keyAlias keys.KEY_ALIAS
+                keyPassword keys.KEY_PASSWORD
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (signingPath) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    buildFeatures {
+        compose true
+        aidl true
+    }
+    packagingOptions {
+        resources {
+            excludes += '/META-INF/{AL2.0,LGPL2.1}'
+        }
+    }
+}
+
+dependencies {
+    implementation 'top.yukonga.miuix.kmp:miuix-ui:0.9.5-rc06'
+    implementation 'top.yukonga.miuix.kmp:miuix-preference:0.9.5-rc06'
+    implementation 'top.yukonga.miuix.kmp:miuix-glass:0.9.5-rc06'
+    implementation 'top.yukonga.miuix.kmp:miuix-blur:0.9.5-rc06'
+    implementation 'top.yukonga.miuix.kmp:miuix-nav:0.9.5-rc06'
+    implementation 'top.yukonga.miuix.kmp:miuix-icons-symbol:0.9.5-rc06'
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+    testImplementation 'junit:junit:4.13.2'
+    def composeBom = platform('androidx.compose:compose-bom:2026.12.00')
+    implementation composeBom
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.activity:activity-compose:1.13.1'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.11.1'
+    implementation 'androidx.core:core-ktx:1.20.0'
+}
