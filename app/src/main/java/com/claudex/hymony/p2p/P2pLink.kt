@@ -2,7 +2,6 @@ package com.claudex.hymony.p2p
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.IntentFilter
 import android.net.wifi.WifiManager
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pManager
@@ -32,6 +31,7 @@ class P2pLink(private val context: Context, private val addresses: AddressResolv
     private val channel = manager?.initialize(context, context.mainLooper) {
         if (requested != null) listener.onFailure("无线直连服务已断开")
     }
+    private val station = StationLink(context)
     private var requested: String? = null
         set(value) {
             field = value?.also(own::add)
@@ -49,11 +49,9 @@ class P2pLink(private val context: Context, private val addresses: AddressResolv
         else -> failure
     }
 
-    /** The last state of the hotspot is kept in a sticky broadcast. */
-    private fun hotspot(): Boolean {
-        val state = context.registerReceiver(null, IntentFilter("android.net.wifi.WIFI_AP_STATE_CHANGED"))
-        return state?.getIntExtra(WifiManager.EXTRA_WIFI_STATE, 0) == AP_ENABLED
-    }
+    /** A system API that any app may call. Android 17 no longer tells apps by a sticky broadcast. */
+    fun hotspot() = WifiManager::class.java.getMethod("isWifiApEnabled")
+        .invoke(context.getSystemService(WifiManager::class.java)) as Boolean
 
     /** The address can only be read while a group exists, so this opens one for a moment. */
     fun readAddress(result: (String) -> Unit) {
@@ -121,6 +119,15 @@ class P2pLink(private val context: Context, private val addresses: AddressResolv
         }
     }
 
+    /** Joins a group next to the hotspot of this device, where a direct link cannot be. */
+    fun joinAsStation(ssid: String, passphrase: String, bssid: String, frequency: Int) {
+        if (!context.getSystemService(WifiManager::class.java).isWifiEnabled)
+            return listener.onFailure("请打开 WLAN 后再试，个人热点可以保持开启")
+        station.join(ssid, passphrase, bssid.takeIf(::valid), frequency, { owner, link ->
+            listener.onJoined(owner, link)
+        }) { listener.onFailure("没有加入对方的网络，请在弹出提示时尽快允许，或关闭个人热点后再试") }
+    }
+
     fun joinGroup(ssid: String, passphrase: String, frequency: Int) {
         if (manager == null || channel == null) return listener.onFailure("设备不支持无线直连")
         requested = ssid
@@ -170,6 +177,7 @@ class P2pLink(private val context: Context, private val addresses: AddressResolv
     }
 
     fun removeGroup() {
+        station.leave()
         val name = requested ?: return
         requested = null
         if (joining) {
@@ -184,9 +192,6 @@ class P2pLink(private val context: Context, private val addresses: AddressResolv
         private val own = mutableSetOf<String>()
         /** Whether the group [name] was opened or joined here; it may take a moment to go. */
         fun owns(name: String) = name in own
-        /** WifiManager.WIFI_AP_STATE_ENABLED, which is not public. */
-        private const val AP_ENABLED = 13
-
         /** Apps cannot read the hardware address, but the link-local IPv6 address is made from it (EUI-64). */
         private fun linkAddress(name: String): String? = NetworkInterface.getByName(name)?.inetAddresses?.asSequence()
             ?.filterIsInstance<Inet6Address>()?.filter { it.isLinkLocalAddress }

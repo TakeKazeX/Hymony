@@ -32,18 +32,21 @@ internal class Request(val values: Map<Int, Int>) {
     val owner get() = values[ROLE] == OWNER
     /** The [Membership.mark] of the group it is in. */
     val mark get() = values[MARK]
+    /** Whether it can open a group. */
+    val opens get() = values[OPENS] != 0
     val band get() = Band.of(values[CHANNELS] ?: 0, values[STATION] ?: 0)
 
     companion object {
+        private const val OPENS = 1
         private const val CHANNELS = 5
         private const val STATION = 7
         private const val ROLE = 9
         private const val MARK = 10
         private const val FREQUENCY = 11
 
-        /** The request of this device, which is in the group [member] if there is one. */
-        fun encode(band: Band, member: Membership?): ByteArray {
-            val capabilities = numbers(1,1, 2,1, 3,1, 4,1, 6,1, 12,1, CHANNELS,band.bits, STATION,band.station,
+        /** The request of this device, which is in the group [member] if there is one. The peer owns the group unless this one [opens] it. */
+        fun encode(band: Band, member: Membership?, opens: Boolean = true): ByteArray {
+            val capabilities = numbers(OPENS,if (opens) 1 else 0, 2,1, 3,1, 4,1, 6,1, 12,1, CHANNELS,band.bits, STATION,band.station,
                 ROLE,if (member == null) 0 else CLIENT, FREQUENCY,member?.frequency ?: 0, MARK,member?.mark ?: 0,
                 16,1, 17,1)
             return numbers(EXTENDED, 0x18aec, WIFI_DIRECT) + field(WIFI_DIRECT, capabilities)
@@ -146,4 +149,11 @@ internal fun reserved(value: String, owner: String) = value.takeIf {
     ipv4.matches(it) && it != owner &&
         it.substringBeforeLast('.') == owner.substringBeforeLast('.') &&
         it.substringAfterLast('.').toInt() in 1..254
+}
+
+/** The system picks the hardware address for a Wi-Fi network only when it joins, so the peer gets a made-up one from [id]. */
+internal fun stationAddress(id: ByteArray): String {
+    val address = id.copyOf()
+    address[0] = (address[0].toInt() and 0xfc or 2).toByte()
+    return address.joinToString(":") { "%02x".format(it) }
 }

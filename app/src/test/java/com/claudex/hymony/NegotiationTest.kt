@@ -37,6 +37,15 @@ class NegotiationTest {
         assertEquals(5180, request.band.station)
     }
 
+    @Test fun requestLeavesTheGroupToThePeer() {
+        assertTrue(Request.parse(Request.encode(Band(), null)).opens)
+        assertFalse(Request.parse(Request.encode(Band(), null, opens = false)).opens)
+    }
+
+    @Test fun madeUpAddressesAreLocal() {
+        assertEquals("ae:bb:cc:dd:ee:ff", stationAddress(hex("afbbccddeeff")))
+    }
+
     @Test fun requestNamesTheGroupToReuse() {
         val values = Request.parse(Request.encode(Band(), group)).values
         assertEquals(listOf(2, 5745, 1043), listOf(values[9], values[11], values[10]))

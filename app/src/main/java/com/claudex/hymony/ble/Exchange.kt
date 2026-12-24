@@ -90,6 +90,8 @@ internal class Exchange(
     private val main = Handler(context.mainLooper)
     private val central = if (sending) Central(this) else null
     private val group = P2pLink(context, host.addresses, this)
+    /** Next to its hotspot this device cannot open a group, but join the one of the peer like any Wi-Fi network. */
+    private val hotspot = group.hotspot()
     private var direct: DirectSession? = null
     private lateinit var channel: Nearby
     private var step = if (sending) Step.ANSWER else Step.REQUEST
@@ -115,7 +117,7 @@ internal class Exchange(
 
     init {
         main.postDelayed(timeout, TIMEOUT_MILLIS)
-        Journal.i("会话开始: sending=$sending root=${host.assignable} retries=$retries")
+        Journal.i("会话开始: sending=$sending root=${host.assignable} retries=$retries hotspot=$hotspot")
     }
 
     // Bluetooth
@@ -154,7 +156,7 @@ internal class Exchange(
         Journal.i("BLE CCMP 已建立")
         if (sending) {
             val past = host.memberships[channel.peerKey]
-            if (past == null || host.assignable) propose() else enter(past)
+            if (past == null || host.assignable || hotspot) propose() else enter(past)
         }
     }
 
@@ -184,18 +186,24 @@ internal class Exchange(
         }
     }
 
-    private fun propose() = channel.send(CHANNEL, 1, Request.encode(band, member))
+    private fun propose() = channel.send(CHANNEL, 1, Request.encode(band, member, opens = !hotspot))
 
     /** Decides who owns the group, which this device does unless the peer has one. */
     private fun answer(request: Request) {
         Journal.i("4/1 对端能力: owner=${request.owner}")
         val past = host.memberships[channel.peerKey]
-        if (request.owner && past != null && past.mark == request.mark && !host.assignable) {
+        if (request.owner && past != null && past.mark == request.mark && !host.assignable && !hotspot) {
             step = Step.CONTACT
             channel.send(CHANNEL, 2, Answer.Reuse.encode())
             enter(past)
         } else if (request.owner) {
             step = Step.INVITATION
+            channel.send(CHANNEL, 2, Answer.Accepted(CLIENT, frequency).encode())
+        } else if (hotspot) {
+            if (!request.opens) return finish("对方无法建立直连，请关闭个人热点后再试")
+            step = Step.INVITATION
+            frequency = band.choose(request.band)
+            Journal.i("热点已开启，由对方建组 频率 $frequency")
             channel.send(CHANNEL, 2, Answer.Accepted(CLIENT, frequency).encode())
         } else {
             step = Step.CONFIRMATION
@@ -235,16 +243,20 @@ internal class Exchange(
         channel.send(GROUP, 1)
     }
 
-    private fun tellAddress() = group.readAddress { address ->
-        mac = address.lowercase()
-        if (active) channel.send(GROUP, 2, mac.toByteArray())
+    private fun tellAddress() {
+        if (hotspot) return channel.send(GROUP, 2, stationAddress(identity.id).toByteArray())
+        group.readAddress { address ->
+            mac = address.lowercase()
+            if (active) channel.send(GROUP, 2, mac.toByteArray())
+        }
     }
 
     private fun accept(invitation: Invitation) {
         Journal.i("P2P<< 33/3 freq=${invitation.frequency}")
         this.invitation = invitation
         step = Step.JOINING
-        group.joinGroup(invitation.ssid, invitation.passphrase, invitation.frequency)
+        if (hotspot) group.joinAsStation(invitation.ssid, invitation.passphrase, invitation.bssid, invitation.frequency)
+        else group.joinGroup(invitation.ssid, invitation.passphrase, invitation.frequency)
     }
 
     // Reusing a group
@@ -341,7 +353,7 @@ internal class Exchange(
     /** An owner that ignores this device for its address leaves it without an answer; the known group helps next time. */
     private fun ended(error: String?) {
         if (!active) return
-        if (cancelled || direct!!.heard || host.assignable) return finish(error)
+        if (cancelled || direct!!.heard || host.assignable || hotspot) return finish(error)
         if (member != null) return finish(NEEDS_ROOT)
         val past = invitation?.let { Membership(it.ssid, it.passphrase, it.frequency, mac) } ?: return finish(error)
         Journal.i("对方没有回应，记住直连组")
