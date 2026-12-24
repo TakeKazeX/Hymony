@@ -22,6 +22,7 @@ import top.yukonga.miuix.kmp.theme.ThemeController
 
 class MainActivity : ComponentActivity() {
     private val session get() = (application as Hymony).transfers
+    private val updates get() = (application as Hymony).updates
     internal var functionRequest by mutableStateOf<Intent?>(null)
     /** The device tapped before any file was chosen. */
     private var target: String? = null
@@ -128,6 +129,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         session.enter()
+        updates.enter()
     }
 
     override fun onStop() {
@@ -142,7 +144,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) share(intent)
         setContent {
             MiuixTheme(remember { ThemeController() }) {
-                App(session, this@MainActivity)
+                App(session, updates, this@MainActivity)
             }
         }
     }

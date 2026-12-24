@@ -150,8 +150,9 @@ internal sealed interface Route : NavKey {
 }
 
 @Composable
-internal fun App(session: Transfers, activity: MainActivity) {
+internal fun App(session: Transfers, updates: Updates, activity: MainActivity) {
     val state by session.state.collectAsState()
+    val update by updates.state.collectAsState()
     val context = LocalContext.current
     val stack = rememberNavBackStack<Route>(Route.Home)
     var target by remember { mutableStateOf<Peer?>(null) }
@@ -197,6 +198,10 @@ internal fun App(session: Transfers, activity: MainActivity) {
         Toast.makeText(context, state.notice, Toast.LENGTH_SHORT).show()
         session.notice("")
     }
+    LaunchedEffect(update.confirmation) {
+        activity.startActivity(update.confirmation ?: return@LaunchedEffect)
+        updates.confirmed()
+    }
     // Dialogs and sheets blur the recorded page, so they have to sit outside it.
     val page = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
     Scaffold(containerColor = Color.Transparent, contentWindowInsets = WindowInsets(0)) { _ ->
@@ -204,13 +209,14 @@ internal fun App(session: Transfers, activity: MainActivity) {
             NavDisplay(stack, effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius())) {
                 entry<Route.Home> {
                     val current by session.state.collectAsState()
-                    Home(current, session, activity, page, settings = { if (Route.Settings !in stack) stack.add(Route.Settings) }) { peer ->
+                    val fresh by updates.state.collectAsState()
+                    Home(current, fresh.found, updates::show, session, activity, page, settings = { if (Route.Settings !in stack) stack.add(Route.Settings) }) { peer ->
                         if (current.files.isEmpty()) target = peer else session.send(peer.id)
                     }
                 }
                 entry<Route.Settings> {
                     val current by session.state.collectAsState()
-                    SettingsPage(current, session, activity, page, { if (current.avatar == null) pickAvatar() else portraying = true },
+                    SettingsPage(current, session, updates, activity, page, { if (current.avatar == null) pickAvatar() else portraying = true },
                         { naming = true }, { typing = true }, { listing = true }, { question = it },
                         { if (Route.About !in stack) stack.add(Route.About) }) { stack.remove(Route.Settings) }
                 }
@@ -228,11 +234,12 @@ internal fun App(session: Transfers, activity: MainActivity) {
         NameDialog(naming, state, session, page) { naming = false }
         AvatarSheet(portraying, state, session, page, pickAvatar, { question = it }) { portraying = false }
         QuestionDialog(question, page) { question = null }
+        UpdateDialog(update, updates, page)
     }
 }
 
 @Composable
-private fun Home(state: TransferState, session: Transfers, activity: MainActivity, page: LayerBackdrop,
+private fun Home(state: TransferState, found: Release?, showUpdate: () -> Unit, session: Transfers, activity: MainActivity, page: LayerBackdrop,
                  settings: () -> Unit, open: (Peer) -> Unit) {
     val scroll = MiuixScrollBehavior()
     val content = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
@@ -250,6 +257,14 @@ private fun Home(state: TransferState, session: Transfers, activity: MainActivit
                 item(key = "blocker") { BlockerCard(blocker) { activity.resolve(blocker) } }
             }
             item(key = "self") { SelfCard(state, activity, page) }
+            // Below the first card, as the list stays where it is when something appears above.
+            if (found != null) item(key = "update") {
+                Card(card) {
+                    BasicComponent(title = "有新版本", summary = found.name, endActions = {
+                        TextButton("查看", showUpdate, colors = ButtonDefaults.textButtonColorsPrimary())
+                    })
+                }
+            }
             item(key = "files") {
                 if (state.files.isEmpty()) PickTiles(card) { activity.pick(it) }
                 else FilesCard(state, session)

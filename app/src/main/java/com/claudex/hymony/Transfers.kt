@@ -48,6 +48,7 @@ import java.util.concurrent.TimeoutException
 
 class Hymony : Application() {
     val transfers by lazy { Transfers(this) }
+    val updates by lazy { Updates(this, transfers) }
 
     override fun onCreate() {
         super.onCreate()

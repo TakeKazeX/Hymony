@@ -2,6 +2,7 @@ package com.claudex.hymony
 
 import android.content.Context
 import android.text.format.DateUtils
+import android.text.format.Formatter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,7 +37,7 @@ import com.claudex.hymony.ble.Radio
 
 /** [page] is the recording of the whole window, which the menus blur. */
 @Composable
-internal fun SettingsPage(state: TransferState, session: Transfers, activity: MainActivity, page: LayerBackdrop,
+internal fun SettingsPage(state: TransferState, session: Transfers, updates: Updates, activity: MainActivity, page: LayerBackdrop,
                           editAvatar: () -> Unit, rename: () -> Unit, chooseType: () -> Unit, listShared: () -> Unit,
                           ask: (Question) -> Unit, about: () -> Unit, back: () -> Unit) {
     val scroll = MiuixScrollBehavior()
@@ -121,6 +122,19 @@ internal fun SettingsPage(state: TransferState, session: Transfers, activity: Ma
                         onClick = session::checkAccess)
                     ArrowPreference(title = "导出传输日志", onClick = session::exportJournal,
                         summary = "存到 下载/Hymony，包含传输时间、文件大小和诊断信息")
+                }
+            }
+            item(key = "updates") {
+                val update by updates.state.collectAsState()
+                SmallTitle("更新")
+                Card(card) {
+                    SwitchPreference(title = "自动检查更新", checked = update.automatic,
+                        summary = "打开应用时检查，每天最多一次，安装前会询问", onCheckedChange = updates::setAutomatic)
+                    GlassDropdownPreference(title = "更新渠道", summary = update.channel.summary, backdrop = page,
+                        items = Channel.entries.map(Channel::label), selectedIndex = update.channel.ordinal,
+                        enabled = update.progress == null, onSelectedIndexChange = { updates.select(Channel.entries[it]) })
+                    ArrowPreference(title = "检查更新", enabled = !update.checking, onClick = { updates.check(asked = true) },
+                        summary = if (update.checking) "正在检查…" else update.found?.let { "有新版本 ${it.name}" } ?: "当前版本 ${updates.version}")
                 }
             }
             item(key = "about") {
@@ -263,6 +277,23 @@ internal fun QuestionDialog(question: Question?, backdrop: LayerBackdrop, close:
                 question?.run?.invoke()
                 close()
             }, Modifier.weight(1f), role = shown?.role ?: GlassDialogButtonRole.Destructive) { Text(shown?.action.orEmpty()) }
+        }
+    }
+}
+
+@Composable
+internal fun UpdateDialog(state: UpdateState, updates: Updates, backdrop: LayerBackdrop) {
+    // Keeps the text in place while the dialog leaves.
+    var last by remember { mutableStateOf(state.found) }
+    if (state.found != null) last = state.found
+    val context = LocalContext.current
+    GlassDialog(show = state.shown && state.found != null, backdrop = backdrop, onDismissRequest = updates::dismiss, title = "有新版本",
+        summary = last?.let { "${it.name} · ${Formatter.formatFileSize(context, it.size)}\n当前版本 ${updates.version}" }) {
+        state.progress?.let { LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 16.dp), it) }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassDialogButton(updates::dismiss, Modifier.weight(1f)) { Text("取消") }
+            GlassDialogButton(updates::install, Modifier.weight(1f), enabled = state.progress == null,
+                role = GlassDialogButtonRole.Primary) { Text(if (state.progress == null) "更新" else "正在下载") }
         }
     }
 }
