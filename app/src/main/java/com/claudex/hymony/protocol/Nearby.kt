@@ -16,14 +16,16 @@ import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
 import javax.crypto.spec.SecretKeySpec
 
+/** HarmonyOS recognizes a device by the same hash in Bluetooth advertisements and in the network, or lists it twice. */
 internal class Identity(
-    val id: ByteArray = nonce(6),
     val contact: ByteArray = nonce(7),
     val keys: KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
 ) {
-    val summary = HexFormat.of().withUpperCase().formatHex(id).toByteArray()
-    val hash8 = MessageDigest.getInstance("SHA-256").digest(summary).copyOf(8)
     val fingerprint = keys.public.encoded.let { hmac(it.copyOf(16), it).copyOf(20) }
+    /** In the network, devices of other systems only get files when their hash belongs to their key. */
+    val hash = fingerprint.copyOf(8)
+    val id = hash.copyOf(6)
+    val summary = HexFormat.of().withUpperCase().formatHex(id).toByteArray()
 }
 
 private fun Key.envelope(data: ByteArray) = Cipher.getInstance("RSA/ECB/OAEPPadding").run {

@@ -112,7 +112,7 @@ class EcologyTest {
 
     @Test fun refusalReachesTheSender() {
         val inbox = Inbox(accepts = false)
-        assertTrue(transfer(listOf(Outbound(file("a.jpg", 10))), inbox) is Declined)
+        assertTrue((transfer(listOf(Outbound(file("a.jpg", 10))), inbox) as Declined).instant)
         assertTrue(inbox.files.isEmpty())
     }
 
@@ -177,9 +177,21 @@ class EcologyTest {
         assertNull(Discovery.parse(byteArrayOf(0x40, 2, 0, 1, -1) + "no json".toByteArray(), host))
     }
 
-    @Test fun bothAdvertisementsNameOneDevice() {
+    @Test fun harmonyIsAnsweredOnlyWhereBluetoothDoesNotReach() {
+        var now = 0L
+        val seekers = Seekers { now }
+        fun search(from: Long, to: Long) = (from..to step 500).map { now = it; seekers.answers("A") }
+        assertEquals(List(8) { false } + true, search(0, 4000))
+        seekers.heard("A")
+        assertFalse(search(4500, 20_000).any { it })
+        // Out of reach again, a new search waits once more.
+        assertEquals(List(8) { false } + true, search(100_000, 104_000))
+    }
+
+    @Test fun bluetoothAndNetworkNameOneDevice() {
         val identity = Identity()
-        assertEquals(Discovery.id(identity), Radio.ecology(Radio.security(identity)))
-        assertNull(Radio.ecology(Radio.announce(identity, DeviceType.PHONE, search = true, receive = true)))
+        val beacon = Radio.parse(Radio.announce(identity, DeviceType.PHONE, search = true, receive = true), null)!!
+        assertEquals(Discovery.id(identity), beacon.id)
+        assertEquals(beacon.id, java.util.HexFormat.of().formatHex(Radio.special(identity), 4, 10))
     }
 }

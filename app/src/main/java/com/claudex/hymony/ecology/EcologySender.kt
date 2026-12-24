@@ -16,6 +16,8 @@ import kotlin.random.Random
 /** The name HarmonyOS gives a shared text. */
 internal const val TEXT_NAME = "Huawei Share.txt"
 
+private const val INSTANT_MILLIS = 500
+
 /** Sends files with the sharing between ecosystems, which HarmonyOS 6 and later offer to other systems. */
 internal class EcologySender(
     private val talk: Conversation,
@@ -46,7 +48,12 @@ internal class EcologySender(
         callback.onMet()
         talk.say(OFFER, *offer().mapIndexed { index, value -> index + 1 to value.toByteArray() }.toTypedArray())
         callback.onWaiting()
-        talk.hear(STATUS, 90) { DECISION in it }
+        val asked = System.nanoTime()
+        try {
+            talk.hear(STATUS, 90) { DECISION in it }
+        } catch (_: Declined) {
+            throw Declined(instant = (System.nanoTime() - asked) / 1_000_000 < INSTANT_MILLIS)
+        }
         val own = local.hostAddress!!
         // The names of the networks stay empty, as reading them needs the location permission.
         talk.say(NETWORK, 1 to byteArrayOf(), 2 to byteArrayOf(), 3 to byteArrayOf(), 4 to own.toByteArray())

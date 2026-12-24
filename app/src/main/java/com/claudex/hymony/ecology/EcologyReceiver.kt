@@ -40,9 +40,12 @@ internal class EcologyReceiver(
         if (!space) throw IOException("本机空间不足，无法接收 ${offer.sender} 的文件")
         if (!accepted) return false
 
-        talk.hear(NETWORK)
+        val network = talk.hear(NETWORK)
         val own = local.hostAddress!!
-        talk.say(ROUTE, 1 to byteArrayOf(), 2 to byteArrayOf(), 3 to byteArrayOf(), 4 to own.toByteArray())
+        // The Mac app wants a direct link unless this names a network. Reading the name needs the location permission, but
+        // this connection shows that both are in the network the sender named.
+        talk.say(ROUTE, 1 to (network[1] ?: byteArrayOf()), 2 to byteArrayOf(), 3 to (network[3] ?: byteArrayOf()),
+            4 to own.toByteArray())
         talk.hear(ADDRESS, 20)
         talk.say(ADDRESS, 1, own)
         // Less than senders wait, so that both do not begin at once.

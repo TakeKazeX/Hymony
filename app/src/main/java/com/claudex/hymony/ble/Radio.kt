@@ -47,11 +47,6 @@ internal object Radio {
         return Beacon(HexFormat.of().formatHex(id), values[2]?.let(::text) ?: values[3]?.let(::text), kind)
     }
 
-    /** The id in the local network, from the hash of the key that devices advertise in turn with [announce]. */
-    fun ecology(primary: ByteArray): String? =
-        if (primary.size < 8 || primary[0].toInt() != 0x1e || primary[1] != 0xf4.toByte()) null
-        else HexFormat.of().formatHex(primary, 2, 8)
-
     fun compact(data: ByteArray): Beacon? {
         val offset = when {
             data.size >= 16 && data[0].toInt() == 4 -> 8
@@ -104,5 +99,5 @@ internal object Radio {
 
     fun security(identity: Identity): ByteArray = bytes(0x1e, 0xf4) + identity.fingerprint
 
-    fun special(identity: Identity): ByteArray = bytes(0x2f, 0, 0, 1) + identity.hash8
+    fun special(identity: Identity): ByteArray = bytes(0x2f, 0, 0, 1) + identity.hash
 }

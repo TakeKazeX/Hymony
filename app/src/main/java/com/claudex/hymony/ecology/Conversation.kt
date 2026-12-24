@@ -52,22 +52,19 @@ internal typealias Values = Map<Int, ByteArray>
 
 internal fun Values.text(tag: Int) = this[tag]?.decodeToString().orEmpty()
 
-/** The receiver does not want the files. */
-internal class Declined : IOException("对方拒绝了接收，或没有设为所有人可见")
+/** The receiver does not want the files. [instant] if it said so faster than its user could. */
+internal class Declined(val instant: Boolean = false) : IOException("对方拒绝了接收，或没有设为所有人可见")
 
 private const val KEEP_ALIVE = 5000L
 
 private fun now() = System.nanoTime() / 1_000_000
-
-/** The id in the sharing between ecosystems. HarmonyOS only sends to a device whose id belongs to its public key. */
-internal val Identity.ecology get() = fingerprint.copyOf(8)
 
 private val OAEP = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT)
 
 /** What two devices tell each other before and while files go over other connections. Used from one thread, except for [cancel]. */
 internal class Conversation(val courier: Courier, private val identity: Identity, private val sends: Boolean,
                             val trace: (String) -> Unit) {
-    private val hash = HexFormat.of().withUpperCase().formatHex(identity.ecology)
+    private val hash = HexFormat.of().withUpperCase().formatHex(identity.hash)
     /** The first bytes of the hash, with each two swapped as they come out of the advertised service ids. */
     val id = hash.lowercase().take(12).chunked(4).joinToString("") { it.drop(2) + it.take(2) }
     /** The key both sides agreed on. */

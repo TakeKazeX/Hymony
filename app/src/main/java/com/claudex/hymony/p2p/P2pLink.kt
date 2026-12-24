@@ -42,16 +42,12 @@ class P2pLink(private val context: Context, private val addresses: AddressResolv
 
     /** Many devices cannot keep a hotspot and a direct link at once, as Huawei Share also tells its users. */
     private fun explain(failure: String, reason: Int? = null) = when {
-        hotspot() -> "请关闭个人热点后再试"
+        hotspot(context) -> "请关闭个人热点后再试"
         reason == WifiP2pManager.BUSY -> "无线直连正被其他功能占用，请稍后再试"
         reason == WifiP2pManager.P2P_UNSUPPORTED -> "设备不支持无线直连"
         reason != null -> "$failure（$reason）"
         else -> failure
     }
-
-    /** A system API that any app may call. Android 17 no longer tells apps by a sticky broadcast. */
-    fun hotspot() = WifiManager::class.java.getMethod("isWifiApEnabled")
-        .invoke(context.getSystemService(WifiManager::class.java)) as Boolean
 
     /** The address can only be read while a group exists, so this opens one for a moment. */
     fun readAddress(result: (String) -> Unit) {
@@ -208,3 +204,7 @@ class P2pLink(private val context: Context, private val addresses: AddressResolv
             value != "02:00:00:00:00:00" && value != "00:00:00:00:00:00"
     }
 }
+
+/** A system API that any app may call. Android 17 no longer tells apps by a sticky broadcast. */
+internal fun hotspot(context: Context) = WifiManager::class.java.getMethod("isWifiApEnabled")
+    .invoke(context.getSystemService(WifiManager::class.java)) as Boolean

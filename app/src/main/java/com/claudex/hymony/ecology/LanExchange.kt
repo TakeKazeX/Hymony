@@ -45,7 +45,10 @@ internal class LanExchange(private val context: Context, private val host: Excha
 
     private fun Conversation.ids() = setOf(peerId.take(12)) + listOfNotNull(parcel?.beacon?.take(12)?.uppercase())
 
-    /** Sends to the device at [target]. Nothing has happened yet when it cannot be reached, so [otherwise] may try another way. */
+    /**
+     * Sends to the device at [target], or [otherwise] another way if that cannot be reached or refuses at once. HarmonyOS does
+     * so unless everyone may see it, while Huawei Share still takes files from the devices it knows.
+     */
     fun send(target: Neighbor, otherwise: (() -> Unit)?) = thread(name = "Ecology send") {
         val parcel = parcel!!
         val socket = Socket()
@@ -58,25 +61,37 @@ internal class LanExchange(private val context: Context, private val host: Excha
         } catch (e: IOException) {
             Journal.w("局域网无法连接对方", e)
             close()
-            main.post {
-                if (host.active !== this) return@post
-                if (otherwise == null) return@post finish("无法通过局域网连接对方，请确认两台设备在同一网络")
-                host.active = null
-                otherwise()
-            }
+            if (otherwise != null) replace(otherwise)
+            else main.post { finish("无法通过局域网连接对方，请确认两台设备在同一网络") }
             return@thread
         }
         run("局域网发送") {
             val courier = Courier(socket)
             val talk = converse(courier)
-            EcologySender(talk, local, host.name, parcel.files, parcel.thumbnail, object : EcologySender.Callback {
+            val sender = EcologySender(talk, local, host.name, parcel.files, parcel.thumbnail, object : EcologySender.Callback {
                 override fun onMet() = host.met(talk.ids(), ECOLOGY_KEY + talk.peerKey)
                 override fun onWaiting() = parcel.outgoing.onWaiting()
                 override fun onProgress(bytes: Long) = parcel.outgoing.onProgress(bytes)
-            }, ::hold).send()
+            }, ::hold)
+            try {
+                sender.send()
+            } catch (e: Declined) {
+                if (!e.instant || otherwise == null) throw e
+                Journal.i("对方不接受局域网传输，改用鸿蒙分享")
+                return@run replace(otherwise)
+            }
             done = true
             main.post { finish(null) }
             courier.drain()
+        }
+    }
+
+    /** Leaves the transfer to another way. */
+    private fun replace(otherwise: () -> Unit) {
+        main.post {
+            if (host.active !== this) return@post
+            host.active = null
+            otherwise()
         }
     }
 

@@ -34,8 +34,8 @@ internal class Neighborhood(context: Context, private val host: Host) {
         val identity: Identity
         val name: String
         val type: DeviceType
-        /** Whether the device [id] may find this one. */
-        fun shows(id: String): Boolean
+        /** Whether the device [id], which may run [harmony], gets to find this one. */
+        fun shows(id: String, harmony: Boolean): Boolean
         fun found(neighbor: Neighbor)
         /** A device wants to send something. The [socket] is for whoever takes the call. */
         fun called(socket: Socket, courier: Courier, request: JSONObject)
@@ -131,7 +131,7 @@ internal class Neighborhood(context: Context, private val host: Host) {
             if (network == null || network.address == source) return
             Discovery.confirmation(data)?.let { send(it, source) }
             val heard = Discovery.parse(data, source) ?: return
-            if (open && heard.searches && host.shows(heard.neighbor.id))
+            if (open && heard.searches && host.shows(heard.neighbor.id, !heard.foreign))
                 announce(network.address, source, answers = true, foreign = heard.foreign, port)
             if (heard.neighbor.port > 0 && searches) main.post { if (link === this) host.found(heard.neighbor) }
         }

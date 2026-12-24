@@ -59,10 +59,8 @@ internal class BleController(
     private data class Seen(val peer: Peer, val device: BluetoothDevice, val time: Long)
     private val found = linkedMapOf<String, Seen>()
     private data class Near(val neighbor: Neighbor, val time: Long)
-    /** Devices in the same network by the ids they have there, which may be others than in [found]. */
+    /** Devices in the same network, by the same ids as in [found]. */
     private val near = linkedMapOf<String, Near>()
-    /** The ids in the network that belong to addresses, as devices advertise both in turn. */
-    private val aliases = HashMap<String, String>()
     private var active: Session? = null
     val isIdle get() = active == null
 
@@ -81,11 +79,16 @@ internal class BleController(
         override fun met(ids: Set<String>, key: String) { partner = ids to key }
     }
 
+    private val seekers = Seekers(SystemClock::elapsedRealtime)
     private val neighborhood = Neighborhood(context, object : Neighborhood.Host {
         override val identity get() = this@BleController.identity
         override val name get() = this@BleController.name
         override val type get() = this@BleController.type
-        override fun shows(id: String) = isOpen && admits(setOf(id.uppercase()))
+        override fun shows(id: String, harmony: Boolean): Boolean {
+            val known = id.uppercase()
+            // Next to a hotspot, Huawei Share makes the user join another network first.
+            return isOpen && admits(setOf(known)) && (!harmony || hotspot(context) || seekers.answers(known))
+        }
         override fun found(neighbor: Neighbor) {
             near[neighbor.id] = Near(neighbor, SystemClock.elapsedRealtime())
             publish()
@@ -113,17 +116,12 @@ internal class BleController(
 
     private var published = emptyList<Peer>()
 
-    /** Where the device [id] is in the network. */
-    private fun neighbor(id: String) = (near[id] ?: found[id]?.device?.address?.let(aliases::get)?.let(near::get))?.neighbor
-
     private fun publish() {
-        val known = found.keys + found.values.mapNotNull { aliases[it.device.address] }
         val all = found.values.map { it.peer } +
-            near.values.map { it.neighbor }.filter { it.id !in known }.map { Peer(it.id, it.name, it.type) }
+            near.values.map { it.neighbor }.filter { it.id !in found }.map { Peer(it.id, it.name, it.type) }
         // New devices go to the end, so that none moves while the user taps it, also not when Bluetooth finds it after the network.
         val peers = all.sortedBy { peer ->
-            val alias = found[peer.id]?.let { aliases[it.device.address] }
-            published.indexOfFirst { it.id == peer.id || it.id == alias }.takeIf { it >= 0 } ?: published.size
+            published.indexOfFirst { it.id == peer.id }.takeIf { it >= 0 } ?: published.size
         }
         if (peers == published) return
         published = peers
@@ -137,9 +135,6 @@ internal class BleController(
         hear(record)
         val services = record.serviceUuids.orEmpty().map { (it.uuid.mostSignificantBits ushr 32).toInt() }
         val primary = record.getManufacturerSpecificData(0x27d) ?: record.getManufacturerSpecificData(0x9c6)
-        primary?.let(Radio::ecology)?.let { id ->
-            if (aliases.put(result.device.address, id) != id) publish()
-        }
         val beacon = primary?.let { Radio.parse(it, record.getServiceData(share), services) }
             ?: record.getServiceData(range)?.let(Radio::compact)
             ?: Radio.apple(services, record.deviceName)
@@ -168,7 +163,6 @@ internal class BleController(
         main.removeCallbacks(expire)
         found.clear()
         near.clear()
-        aliases.clear()
         publish()
     }
 
@@ -318,7 +312,7 @@ internal class BleController(
         }
         audience = only
         silence()
-        if (!only.isNullOrEmpty()) listen()
+        if (only == null || only.isNotEmpty()) listen()
         broadcast()
     }
 
@@ -335,7 +329,7 @@ internal class BleController(
         answering = false
     }
 
-    /** Waits for known devices. The filters let the scan go on while the screen is off. */
+    /** Waits for devices that look for receivers. The filters let the scan go on while the screen is off. */
     private fun listen() {
         val radio = adapter.bluetoothLeScanner ?: return
         val filter = ScanFilter.Builder().setManufacturerData(0x27d, Radio.search, Radio.searchMask).build()
@@ -347,7 +341,7 @@ internal class BleController(
             override fun onScanFailed(errorCode: Int) {
                 if (listener !== this) return
                 listener = null
-                callback.onLog("无法等待分享过的设备（$errorCode），请重新打开蓝牙")
+                callback.onLog("无法等待寻找本机的设备（$errorCode），请重新打开蓝牙")
             }
         }
         listener = ear
@@ -358,6 +352,7 @@ internal class BleController(
 
     private fun hear(record: ScanRecord) {
         val id = record.getManufacturerSpecificData(0x27d)?.let(Radio::seeker) ?: return
+        seekers.heard(id)
         if (isOpen && id in audience.orEmpty()) answer()
     }
 
@@ -393,7 +388,7 @@ internal class BleController(
     private fun route(id: String, size: Long, link: Link?): Neighbor? {
         // Only the older protocol has links that the receiver can open.
         if (id in found && (link != null || size > NETWORK_LIMIT)) return null
-        return neighbor(id)
+        return near[id]?.neighbor
     }
 
     fun needsLink(id: String, size: Long, link: Link?) = route(id, size, link) == null

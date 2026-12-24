@@ -13,9 +13,9 @@ import java.util.Base64
 internal fun storedIdentity(context: Context): Identity {
     val prefs = context.getSharedPreferences("identity", Context.MODE_PRIVATE)
     fun read(name: String) = Base64.getDecoder().decode(prefs.getString(name, null)!!)
-    if (prefs.contains("id")) {
+    if (prefs.contains("contact")) {
         val rsa = KeyFactory.getInstance("RSA")
-        return Identity(read("id"), read("contact"), KeyPair(
+        return Identity(read("contact"), KeyPair(
             rsa.generatePublic(X509EncodedKeySpec(read("public"))),
             rsa.generatePrivate(PKCS8EncodedKeySpec(read("private")))))
     }
@@ -28,7 +28,7 @@ internal fun newStoredIdentity(context: Context): Identity {
     return Identity().also {
         fun text(data: ByteArray) = Base64.getEncoder().encodeToString(data)
         prefs.edit {
-            putString("id", text(it.id))
+            remove("id")
             putString("contact", text(it.contact))
             putString("public", text(it.keys.public.encoded))
             putString("private", text(it.keys.private.encoded))

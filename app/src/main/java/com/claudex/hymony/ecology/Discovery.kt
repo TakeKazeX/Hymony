@@ -36,8 +36,8 @@ internal object Discovery {
         else -> null
     }
 
-    /** The id others see, which is the start of the hash that belongs to the public key. */
-    fun id(identity: Identity): String = HexFormat.of().formatHex(identity.ecology, 0, 6)
+    /** The id others see, the same as in Bluetooth advertisements. */
+    fun id(identity: Identity): String = HexFormat.of().formatHex(identity.id)
 
     /**
      * A search, or with [answers] the answer to one. HarmonyOS wants to know that this is another system, but the apps

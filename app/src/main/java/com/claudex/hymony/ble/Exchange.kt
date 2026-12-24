@@ -101,7 +101,7 @@ internal class Exchange(
     private val central = if (sending) Central(this) else null
     private val group = P2pLink(context, host.addresses, this)
     /** Next to its hotspot this device cannot open a group, but join the one of the peer like any Wi-Fi network. */
-    private val hotspot = group.hotspot()
+    private val hotspot = hotspot(context)
     private var direct: DirectSession? = null
     private lateinit var channel: Nearby
     private var step = if (sending) Step.ANSWER else Step.REQUEST
