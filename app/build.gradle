@@ -63,6 +63,9 @@ android {
 
     buildTypes {
         release {
+            if (providers.gradleProperty('snapshot').present) {
+                versionNameSuffix "-snapshot.$commitCount"
+            }
             if (signingPath) {
                 signingConfig signingConfigs.release
             }

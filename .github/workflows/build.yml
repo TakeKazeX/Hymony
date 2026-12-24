@@ -1,0 +1,115 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', '.github/*.svg']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TZ: Asia/Singapore
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # versionCode is the number of commits
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      - run: ./gradlew :app:testDebugUnitTest :app:lintDebug
+
+  # A version without a tag becomes a release. Every other commit replaces the snapshot.
+  publish:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    concurrency:
+      group: publish
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+
+      - name: Restore the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          : "${KEYSTORE_BASE64:?The release environment has no signing secrets}"
+          base64 -d <<< "$KEYSTORE_BASE64" > "$RUNNER_TEMP/release.keystore"
+          python3 - <<'PY'
+          import os
+          escape = lambda text: text.replace('\\', '\\\\')
+          keys = {name: os.environ[name] for name in ('KEYSTORE_PASS', 'KEY_ALIAS', 'KEY_PASSWORD')}
+          keys['KEYSTORE_PATH'] = os.environ['RUNNER_TEMP'] + '/release.keystore'
+          with open(os.environ['RUNNER_TEMP'] + '/signing.properties', 'w') as file:
+              file.writelines(f'{name}={escape(value)}\n' for name, value in keys.items())
+          PY
+          echo "SIGNING_PROPERTIES=$RUNNER_TEMP/signing.properties" > local.properties
+
+      - name: Build
+        run: |
+          version=$(sed -n 's/^ *versionName "\(.*\)"$/\1/p' app/build.gradle)
+          if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+            ./gradlew :app:assembleRelease -Psnapshot
+          else
+            ./gradlew :app:assembleRelease
+            echo "TAG=v$version" >> "$GITHUB_ENV"
+          fi
+
+      - name: Collect the files
+        run: |
+          out=app/build/outputs
+          name=$(jq -r '.elements[0].versionName' $out/apk/release/output-metadata.json)
+          mkdir dist
+          cp $out/apk/release/app-release.apk "dist/Hymony-$name.apk"
+          cp $out/mapping/release/mapping.txt "dist/mapping-$name.txt"
+          jq --arg apk "Hymony-$name.apk" --argjson size "$(stat -c %s "dist/Hymony-$name.apk")" \
+            '.elements[0] | {versionCode, versionName, apk: $apk, size: $size}' \
+            $out/apk/release/output-metadata.json | tee dist/update.json
+          echo "NAME=$name" >> "$GITHUB_ENV"
+
+      - name: Publish the release
+        if: env.TAG
+        run: |
+          previous=$(git describe --tags --abbrev=0 --match 'v*' 2> /dev/null || true)
+          git log --no-merges --format='- %s' ${previous:+"$previous.."}HEAD > notes.md
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Hymony $NAME" --notes-file notes.md --latest
+
+      # Runs after a release too, so that the snapshot channel never falls behind it.
+      - name: Replace the snapshot
+        run: |
+          printf '每次提交自动构建，可能不稳定。\n\n当前版本 %s，提交 %s\n' "$NAME" "$GITHUB_SHA" > snapshot.md
+          if gh release view snapshot > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/snapshot" -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh release create snapshot --prerelease --target "$GITHUB_SHA" --title 快照版 --notes-file snapshot.md
+          fi
+          # The manifest goes last, so it never names a package that is not there yet.
+          gh release upload snapshot "dist/Hymony-$NAME.apk" "dist/mapping-$NAME.txt" --clobber
+          gh release upload snapshot dist/update.json --clobber
+          gh release edit snapshot --notes-file snapshot.md
+          gh release view snapshot --json assets --jq '.assets[].name' |
+            grep -vxF -e update.json -e "Hymony-$NAME.apk" -e "mapping-$NAME.txt" |
+            while read -r old; do gh release delete-asset snapshot "$old" --yes; done || true

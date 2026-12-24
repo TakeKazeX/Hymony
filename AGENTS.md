@@ -10,6 +10,7 @@ Source lives in `app/src/main/java/com/claudex/hymony/`. Start at the layer rele
 | --- | --- |
 | UI and state | `MainActivity.kt` handles intents and pickers. `Screens.kt` and `Settings.kt` render miuix Compose. `Transfers.kt` owns the shared `TransferState`, preferences and queue used by the UI, notifications, service and tile. |
 | AppFunctions | `SharingFunctions.kt` declares functions and their KDoc. KSP generates the service and XML. The manifest and versioned booleans enable it on API 36+. Keep sending and receive-mode confirmation in the app. |
+| Updates | `Updates.kt` reads `update.json` from the GitHub releases that `.github/workflows/build.yml` publishes. A new `versionName` on `main` becomes a release, every other commit a snapshot. |
 | Discovery | `ble/Radio.kt` handles advertisements. `BleController` owns scanning, visibility and one active `Exchange`. `Gatt.kt` defines the central and peripheral roles. |
 | Handshake | `protocol/Nearby.kt` and `Wire.kt` handle the handshake and framing over GATT, then again over TCP in `DirectSession`. |
 | Wi-Fi Direct | `ble/Negotiation.kt` handles channel and group negotiation. In `p2p/`, `Band` chooses the frequency, `P2pLink` creates or joins the group, and `Memberships` tracks reusable groups. |

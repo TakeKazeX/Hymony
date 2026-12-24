@@ -30,6 +30,12 @@
 
 设备名称和标识可以仿冒，请核对来源。设置头像后，对方在你确认接收前就能收到头像。部分旧设备不支持文件内容的应用层加密。
 
+### 如何更新？
+
+在「设置 → 更新」里点「检查更新」。也可以打开「自动检查更新」，默认关闭，打开后每天最多检查一次，发现新版本时在首页提示。下载和安装都需要你确认，首次安装还要允许 Hymony 安装未知应用。
+
+「正式版」只在版本号变化时更新，「快照版」跟随每次提交，可能不稳定。从快照版切回正式版后，会等到下一个正式版再更新。检查和下载需要能访问 GitHub。
+
 ### 提示无法获取直连地址？
 
 通常无需 Root 或 Shizuku。先停止正在使用无线直连的投屏等功能。如果仍然提示无法获取直连地址，可在「设置 → 直连备用授权」里选择 Shizuku 或 Root。切回「不使用」后，已授予的权限需在对应管理器中撤销。
@@ -86,3 +92,12 @@ TZ=Asia/Singapore ./gradlew :app:assembleRelease
 签名包位于 `app/build/outputs/apk/release/app-release.apk`。请保存对应的 `app/build/outputs/mapping/release/mapping.txt`，用于还原崩溃堆栈。
 
 </details>
+
+### 自动发布
+
+推送到 `main` 后，[构建流程](.github/workflows/build.yml) 会先跑测试和 lint，再构建签名包。只改 Markdown 文档时不构建。
+
+- **正式版**　`app/build.gradle` 里的 `versionName` 还没有对应的 `v` 标签时，自动创建标签和 Release。发新版只需改这个版本号并推送。
+- **快照版**　其余提交构建为 `版本号-snapshot.提交数`，替换固定的 `snapshot` 预发布版本。发布正式版时，快照渠道也会指向同一个包。
+
+签名信息保存在 GitHub 的 `release` 环境中，只允许 `main` 分支使用，包含 `KEYSTORE_BASE64`、`KEYSTORE_PASS`、`KEY_ALIAS` 和 `KEY_PASSWORD`。所有版本必须使用同一个签名，否则无法覆盖安装。`versionCode` 取自提交数，不要改写 `main` 的历史，否则已安装的版本可能收不到更新。
