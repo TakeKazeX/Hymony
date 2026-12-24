@@ -95,6 +95,20 @@ class TransferTest {
         assertEquals("k2" to Trust.ASK, device.update(next, confirmed = true).let { it.key to it.trust })
     }
 
+    @Test fun eachProtocolHasItsOwnKey() {
+        val device = SharedDevice(setOf("A"), "Mate", null, 1, "k1", Trust.FOREVER, Long.MAX_VALUE)
+        val next = SharedDevice(setOf("A"), "Mate", null, 2, "ecology:k2")
+        assertFalse(device.differs(setOf("A"), "ecology:k2"))
+        assertFalse(device.accepts(setOf("A"), "ecology:k2", 0))
+        assertEquals(device.copy(time = 2), device.update(next, confirmed = false))
+        val both = device.update(next, confirmed = true)
+        assertEquals(listOf("k1", "ecology:k2", Trust.ASK), listOf(both.key, both.other, both.trust))
+        val trusted = both.copy(trust = Trust.WEEK, until = 100)
+        assertTrue(trusted.accepts(setOf("A"), "k1", 99) && trusted.accepts(setOf("A"), "ecology:k2", 99))
+        assertTrue(trusted.differs(setOf("A"), "ecology:k3"))
+        assertEquals("ecology:k3", trusted.update(next.copy(key = "ecology:k3"), confirmed = true).other)
+    }
+
     @Test fun trustIsCountedInCalendarTime() {
         val now = 1_800_000_000_000
         val day = 86_400_000L

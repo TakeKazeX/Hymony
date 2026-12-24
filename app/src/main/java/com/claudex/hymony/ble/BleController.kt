@@ -9,11 +9,16 @@ import com.claudex.hymony.DeviceType
 import com.claudex.hymony.Journal
 import com.claudex.hymony.Peer
 import com.claudex.hymony.dtcp.*
+import com.claudex.hymony.ecology.*
 import com.claudex.hymony.p2p.*
 import com.claudex.hymony.protocol.*
+import org.json.JSONObject
+import java.net.Socket
 
 /** How long a known device that looks for receivers keeps finding this one after it was last heard. */
 private const val ANSWER_MILLIS = 60_000L
+/** A direct link takes ten seconds to open but is then up to ten times faster than a network, so it is for more than this. */
+private const val NETWORK_LIMIT = 30_000_000L
 
 internal class BleController(
     private val context: Context,
@@ -53,7 +58,12 @@ internal class BleController(
         private set
     private data class Seen(val peer: Peer, val device: BluetoothDevice, val time: Long)
     private val found = linkedMapOf<String, Seen>()
-    private var active: Exchange? = null
+    private data class Near(val neighbor: Neighbor, val time: Long)
+    /** Devices in the same network by the ids they have there, which may be others than in [found]. */
+    private val near = linkedMapOf<String, Near>()
+    /** The ids in the network that belong to addresses, as devices advertise both in turn. */
+    private val aliases = HashMap<String, String>()
+    private var active: Session? = null
     val isIdle get() = active == null
 
     private val exchanges = object : Exchange.Host {
@@ -71,6 +81,26 @@ internal class BleController(
         override fun met(ids: Set<String>, key: String) { partner = ids to key }
     }
 
+    private val neighborhood = Neighborhood(context, object : Neighborhood.Host {
+        override val identity get() = this@BleController.identity
+        override val name get() = this@BleController.name
+        override val type get() = this@BleController.type
+        override fun shows(id: String) = isOpen && admits(setOf(id.uppercase()))
+        override fun found(neighbor: Neighbor) {
+            near[neighbor.id] = Near(neighbor, SystemClock.elapsedRealtime())
+            publish()
+        }
+        override fun called(socket: Socket, courier: Courier, request: JSONObject) {
+            main.post {
+                if (active != null || !isOpen) {
+                    Journal.i("传输进行中，拒绝局域网连接")
+                    return@post socket.close()
+                }
+                LanExchange(context, exchanges).also { active = it }.receive(socket, courier, request)
+            }
+        }
+    })
+
     private fun admits(ids: Set<String>) = audience?.let { ids.any(it::contains) } ?: true
 
     interface Outgoing {
@@ -81,7 +111,24 @@ internal class BleController(
         fun onFinished(error: String?)
     }
 
-    private fun publish() = update(found.values.map { it.peer })
+    private var published = emptyList<Peer>()
+
+    /** Where the device [id] is in the network. */
+    private fun neighbor(id: String) = (near[id] ?: found[id]?.device?.address?.let(aliases::get)?.let(near::get))?.neighbor
+
+    private fun publish() {
+        val known = found.keys + found.values.mapNotNull { aliases[it.device.address] }
+        val all = found.values.map { it.peer } +
+            near.values.map { it.neighbor }.filter { it.id !in known }.map { Peer(it.id, it.name, it.type) }
+        // New devices go to the end, so that none moves while the user taps it, also not when Bluetooth finds it after the network.
+        val peers = all.sortedBy { peer ->
+            val alias = found[peer.id]?.let { aliases[it.device.address] }
+            published.indexOfFirst { it.id == peer.id || it.id == alias }.takeIf { it >= 0 } ?: published.size
+        }
+        if (peers == published) return
+        published = peers
+        update(peers)
+    }
 
     private fun observe(result: ScanResult) {
         if (!result.isConnectable) return
@@ -90,6 +137,9 @@ internal class BleController(
         hear(record)
         val services = record.serviceUuids.orEmpty().map { (it.uuid.mostSignificantBits ushr 32).toInt() }
         val primary = record.getManufacturerSpecificData(0x27d) ?: record.getManufacturerSpecificData(0x9c6)
+        primary?.let(Radio::ecology)?.let { id ->
+            if (aliases.put(result.device.address, id) != id) publish()
+        }
         val beacon = primary?.let { Radio.parse(it, record.getServiceData(share), services) }
             ?: record.getServiceData(range)?.let(Radio::compact)
             ?: Radio.apple(services, record.deviceName)
@@ -105,7 +155,9 @@ internal class BleController(
     private val expire = object : Runnable {
         override fun run() {
             val cutoff = SystemClock.elapsedRealtime() - 10000
-            if (found.values.removeAll { it.time < cutoff }) publish()
+            found.values.removeAll { it.time < cutoff }
+            near.values.removeAll { it.time < cutoff }
+            publish()
             main.postDelayed(this, 1500)
         }
     }
@@ -115,6 +167,8 @@ internal class BleController(
         scanner = null
         main.removeCallbacks(expire)
         found.clear()
+        near.clear()
+        aliases.clear()
         publish()
     }
 
@@ -181,6 +235,7 @@ internal class BleController(
     }
 
     private fun broadcast() {
+        neighborhood.update(isScanning, isOpen)
         val radio = adapter.bluetoothLeAdvertiser
         stopBroadcast()
         if (!isAdvertising) return
@@ -213,6 +268,7 @@ internal class BleController(
         silence()
         host?.close()
         host = null
+        neighborhood.update(searches = false, open = false)
         callback.onLog("无法让附近设备发现本机（$code），请重新打开蓝牙")
     }
 
@@ -319,7 +375,7 @@ internal class BleController(
 
     fun stopVisible() {
         if (!isOpen) return
-        active?.takeUnless(Exchange::sending)?.finish()
+        active?.takeUnless(Session::sending)?.finish()
         silence()
         host?.close()
         host = null
@@ -329,16 +385,28 @@ internal class BleController(
     /** Releases the radios when Bluetooth goes away. */
     fun shutdown() {
         active?.finish("蓝牙已关闭")
-        endScan()
+        stopScan()
         stopVisible()
     }
 
+    /** Where to send [size] bytes over the network, or null if that needs a direct link. */
+    private fun route(id: String, size: Long, link: Link?): Neighbor? {
+        // Only the older protocol has links that the receiver can open.
+        if (id in found && (link != null || size > NETWORK_LIMIT)) return null
+        return neighbor(id)
+    }
+
+    fun needsLink(id: String, size: Long, link: Link?) = route(id, size, link) == null
+
     fun sendFiles(id: String, files: List<Outbound>, thumbnail: ByteArray?, link: Link?, outgoing: Outgoing) {
-        val target = found[id] ?: return outgoing.onFinished("找不到对方设备，请让对方重新打开鸿蒙 Harmony 分享")
+        val seen = found[id]
+        val neighbor = route(id, files.sumOf { it.file.length() }, link)
+        if (seen == null && neighbor == null) return outgoing.onFinished("找不到对方设备，请让对方重新打开鸿蒙 Harmony 分享")
         if (active != null) return outgoing.onFinished("已有传输进行中")
-        val exchange = Exchange(context, exchanges, Parcel(files, thumbnail, link, outgoing, id, target.device))
-        active = exchange
-        exchange.start()
+        val parcel = Parcel(files, thumbnail, link, outgoing, id, seen?.device)
+        fun direct() = Exchange(context, exchanges, parcel).also { active = it }.start()
+        if (neighbor == null) return direct()
+        LanExchange(context, exchanges, parcel).also { active = it }.send(neighbor, if (seen != null) ::direct else null)
     }
 
     fun cancel() { active?.cancel() }

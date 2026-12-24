@@ -641,7 +641,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         preparing = scope.launch {
             var dir: File? = null
             try {
-                if (!clearLink()) {
+                if (ble.needsLink(peer.id, chosen.sumOf(Picked::size), link) && !clearLink()) {
                     state.update { it.copy(transfer = null) }
                     return@launch settle()
                 }

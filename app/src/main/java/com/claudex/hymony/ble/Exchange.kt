@@ -22,6 +22,15 @@ private const val RESTART_MILLIS = 3000L
 
 private const val NEEDS_ROOT = "对方不接受本机的直连地址，请在设置的“直连备用授权”中选择 Root 后再试"
 
+/** One transfer, whatever way it takes. */
+internal interface Session {
+    val sending: Boolean
+    /** The user gave up. */
+    fun cancel()
+    /** Ends the session, with a [reason] if it failed. */
+    fun finish(reason: String? = null)
+}
+
 /** What goes to [device], and who wants to know how that goes. */
 internal class Parcel(
     val files: List<Outbound>,
@@ -30,7 +39,8 @@ internal class Parcel(
     val outgoing: BleController.Outgoing,
     /** The advertised id of the device. */
     val beacon: String,
-    val device: BluetoothDevice
+    /** Null for a device that is only known from the local network. */
+    val device: BluetoothDevice?
 )
 
 /** One transfer from the first Bluetooth message to the last file. It sends [parcel], or receives when that is null. */
@@ -41,11 +51,11 @@ internal class Exchange(
     /** How often sending may start over with what it learned about the group of the receiver. */
     private val retries: Int = 2,
     private val hangUp: () -> Unit = {}
-) : Endpoint, P2pLink.Listener, DtcpSender.Callback {
+) : Session, Endpoint, P2pLink.Listener, DtcpSender.Callback {
     /** What an exchange needs from the device it runs on. */
     interface Host {
-        /** The only exchange that goes on; the others do nothing any more. */
-        var active: Exchange?
+        /** The only session that goes on; the others do nothing any more. */
+        var active: Session?
         val identity: Identity
         val name: String
         val avatar: ByteArray
@@ -84,7 +94,7 @@ internal class Exchange(
         CONTACT
     }
 
-    val sending = parcel != null
+    override val sending = parcel != null
     /** Stays the same for the whole session, even when the device takes a new one. */
     private val identity = host.identity
     private val main = Handler(context.mainLooper)
@@ -123,7 +133,7 @@ internal class Exchange(
     // Bluetooth
 
     /** Connects to the device the parcel goes to. */
-    fun start() = central!!.start(context, parcel!!.device)
+    fun start() = central!!.start(context, parcel!!.device!!)
 
     override fun connected(send: (ByteArray) -> Unit) {
         channel = Nearby(identity, send, ::ready, ::handle, Journal::i)
@@ -373,7 +383,7 @@ internal class Exchange(
 
     // The end
 
-    fun cancel() {
+    override fun cancel() {
         val session = direct ?: return finish("已取消")
         cancelled = true
         thread(name = "DTCP cancel") { session.abort() }
@@ -398,7 +408,7 @@ internal class Exchange(
         central?.close()
     }
 
-    fun finish(reason: String? = null) {
+    override fun finish(reason: String?) {
         if (!active) return
         Journal.i("会话结束: sent=$sent failed=${failure != null || reason != null}")
         host.active = null
