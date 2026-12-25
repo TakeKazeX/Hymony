@@ -39,7 +39,7 @@ import com.claudex.hymony.ble.Radio
 @Composable
 internal fun SettingsPage(state: TransferState, session: Transfers, updates: Updates, activity: MainActivity, page: LayerBackdrop,
                           editAvatar: () -> Unit, rename: () -> Unit, chooseType: () -> Unit, listShared: () -> Unit,
-                          ask: (Question) -> Unit, about: () -> Unit, back: () -> Unit) {
+                          ask: (Question) -> Unit, openAddon: (String) -> Unit, about: () -> Unit, back: () -> Unit) {
     val scroll = MiuixScrollBehavior()
     val content = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
     Scaffold(topBar = {
@@ -61,6 +61,16 @@ internal fun SettingsPage(state: TransferState, session: Transfers, updates: Upd
                 Card(card) {
                     ArrowPreference(title = "名称", endActions = { Value(state.name) }, enabled = !state.busy, onClick = rename)
                     ArrowPreference(title = "设备类型", endActions = { Value(state.type.label) }, enabled = !state.busy, onClick = chooseType)
+                }
+            }
+            if (session.addonEntries.isNotEmpty()) {
+                item(key = "addons") {
+                    session.addonEntries.forEach { entry ->
+                        SmallTitle(entry.sectionTitle)
+                        Card(card) {
+                            ArrowPreference(title = entry.title, summary = entry.summary(), onClick = { openAddon(entry.id) })
+                        }
+                    }
                 }
             }
             item(key = "receive") {

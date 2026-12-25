@@ -64,6 +64,9 @@ internal class BleController(
     private var active: Session? = null
     val isIdle get() = active == null
 
+    /** LAN peers discovered with a usable TCP port (for native clipboard connections). */
+    fun lanNeighbors(): List<Neighbor> = near.values.map(Near::neighbor).filter { it.port in 1..65535 }
+
     private val exchanges = object : Exchange.Host {
         override var active by this@BleController::active
         override val identity get() = this@BleController.identity

@@ -14,3 +14,17 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Hymony"
 include ':app'
+include ':addon-api'
+
+def privateDir = new File(rootDir.parentFile, 'Private')
+if (privateDir.isDirectory() && !providers.gradleProperty('withoutPrivate').present) {
+    include ':private'
+    project(':private').projectDir = privateDir
+    privateDir.listFiles()?.sort { it.name }?.each { dir ->
+        if (dir.isDirectory() && new File(dir, 'build.gradle').isFile()) {
+            def path = ":private:${dir.name}"
+            include path
+            project(path).projectDir = dir
+        }
+    }
+}

@@ -25,6 +25,12 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.annotation.DrawableRes
+import com.claudex.hymony.addons.AddonEntry
+import com.claudex.hymony.addons.AddonHost
+import com.claudex.hymony.addons.AddonRegistry
+import com.claudex.hymony.addons.LanPeer
+import com.claudex.hymony.ecology.addressTowards
+import java.net.InetAddress
 import com.claudex.hymony.ble.BleController
 import com.claudex.hymony.ble.newStoredIdentity
 import com.claudex.hymony.ble.storedIdentity
@@ -227,6 +233,18 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     @Volatile private var decision: CompletableFuture<Boolean>? = null
     private var preparing: Job? = null
     private var leaving: Job? = null
+    private val lanPeersFlow = MutableStateFlow<List<LanPeer>>(emptyList())
+    val addonEntries: List<AddonEntry> by lazy {
+        AddonRegistry.load(object : AddonHost {
+            override val app: Application get() = this@Transfers.app
+            override val deviceName: String get() = state.value.name
+            override val lanPeers = lanPeersFlow
+            override fun notice(message: String) = this@Transfers.notice(message)
+            override fun log(message: String) = Journal.i(message)
+            override fun addressTowards(target: InetAddress): InetAddress? =
+                com.claudex.hymony.ecology.addressTowards(target)
+        })
+    }
     /** Whether the current incoming session already has a card, which later errors must not replace. */
     @Volatile private var reported = false
     private val foreground get() = state.value.foreground
@@ -236,6 +254,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     private val ble = BleController(app, identity, state.value.type, { group, result ->
         scope.launch { result.accept(readAddress(group)) }
     }, addresses::assign, addresses::assignable, this) { peers ->
+        lanPeersFlow.value = currentLanPeers()
         state.update { it.copy(peers = peers) }
     }
 
@@ -493,6 +512,9 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     }
 
     fun notice(text: String) = state.update { it.copy(notice = text) }
+
+    private fun currentLanPeers(): List<LanPeer> =
+        ble.lanNeighbors().mapNotNull { n -> n.host.hostAddress?.let { LanPeer(n.id, n.name, it, n.port) } }
 
     // Direct address access
 

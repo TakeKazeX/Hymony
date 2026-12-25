@@ -146,6 +146,7 @@ internal sealed interface Route : NavKey {
     @Serializable data object Home : Route
     @Serializable data object Settings : Route
     @Serializable data object About : Route
+    @Serializable data class Addon(val id: String) : Route
     @Serializable data class Crop(val uri: String) : Route
 }
 
@@ -218,7 +219,11 @@ internal fun App(session: Transfers, updates: Updates, activity: MainActivity) {
                     val current by session.state.collectAsState()
                     SettingsPage(current, session, updates, activity, page, { if (current.avatar == null) pickAvatar() else portraying = true },
                         { naming = true }, { typing = true }, { listing = true }, { question = it },
+                        { id -> val route = Route.Addon(id); if (route !in stack) stack.add(route) },
                         { if (Route.About !in stack) stack.add(Route.About) }) { stack.remove(Route.Settings) }
+                }
+                entry<Route.Addon> { route ->
+                    session.addonEntries.firstOrNull { it.id == route.id }?.screen { stack.remove(route) }
                 }
                 entry<Route.About> { AboutPage(activity) { stack.remove(Route.About) } }
                 entry<Route.Crop> { route -> CropPage(route.uri.toUri(), session) { stack.remove(route) } }
