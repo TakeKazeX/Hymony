@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.provider.Settings
+import com.claudex.hymony.addons.AlertPrompt
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -98,5 +99,58 @@ internal fun Notification.Builder.island(context: Context, transfer: Transfer, a
     })
     extras.putBundle("miui.focus.actions", Bundle().apply {
         actions.forEachIndexed { index, action -> putParcelable(keys[index], action) }
+    })
+}
+
+/** Fills the HyperOS island and focus card templates for an ongoing high-priority [alert]. */
+internal fun Notification.Builder.alertIsland(context: Context, alert: AlertPrompt, stopAction: Notification.Action) {
+    val actionKey = "miui.focus.action_0"
+    val big = json(
+        "imageTextInfoLeft" to json("type" to 1, "picInfo" to pic(GLYPH)),
+        "textInfo" to text(alert.badge),
+    )
+    val small = json("picInfo" to pic(GLYPH))
+    val param = json(
+        "protocol" to 1,
+        "business" to "dual_alert",
+        "updatable" to true,
+        "reopen" to "reopen",
+        "islandFirstFloat" to true,
+        "enableFloat" to true,
+        "ticker" to alert.title,
+        "tickerPic" to GLYPH,
+        "aodTitle" to alert.title,
+        "aodPic" to GLYPH,
+        "param_island" to json(
+            "islandProperty" to 1,
+            "islandTimeout" to 3600,
+            "bigIslandArea" to big,
+            "smallIslandArea" to small,
+        ),
+        "iconTextInfo" to json(
+            "title" to alert.title,
+            "content" to alert.summary,
+            "animIconInfo" to json("type" to 0, "src" to APP, "srcDark" to APP),
+        ),
+        "textButton" to JSONArray(
+            listOf(
+                json(
+                    "action" to actionKey,
+                    "actionTitle" to stopAction.title.toString(),
+                    "actionBgColor" to ACCENT,
+                    "actionBgColorDark" to ACCENT,
+                    "actionTitleColor" to "#FFFFFF",
+                    "actionTitleColorDark" to "#FFFFFF",
+                )
+            )
+        ),
+    )
+    extras.putString("miui.focus.param", json("param_v2" to param).toString())
+    extras.putBundle("miui.focus.pics", Bundle().apply {
+        putParcelable(APP, Icon.createWithResource(context, R.drawable.ic_launcher))
+        putParcelable(GLYPH, Icon.createWithResource(context, R.drawable.ic_transfer))
+    })
+    extras.putBundle("miui.focus.actions", Bundle().apply {
+        putParcelable(actionKey, stopAction)
     })
 }

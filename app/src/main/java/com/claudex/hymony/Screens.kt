@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import com.claudex.hymony.addons.AddonPlacement
 import com.claudex.hymony.dtcp.textFiles
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -87,6 +88,13 @@ internal object Icons {
     val Folder by lazy { MiuixIcons.Symbol.Folder.toImageVector() }
     val File by lazy { MiuixIcons.Symbol.File.toImageVector() }
     val Album by lazy { MiuixIcons.Symbol.Album1.toImageVector() }
+    val Share by lazy { MiuixIcons.Symbol.Share.toImageVector() }
+    val Connections by lazy { MiuixIcons.Symbol.MoreConnections.toImageVector() }
+    val Recent by lazy { MiuixIcons.Symbol.Recent.toImageVector() }
+    val Link by lazy { MiuixIcons.Symbol.Link.toImageVector() }
+    val Copy by lazy { MiuixIcons.Symbol.Copy.toImageVector() }
+    val Paste by lazy { MiuixIcons.Symbol.Paste.toImageVector() }
+    val Device by lazy { MiuixIcons.Symbol.Device.toImageVector() }
 }
 
 private fun conflict(session: Transfers) = Question("断开现有的直连？", "无线直连正被投屏等其他功能占用，继续会中断本机与其他设备之间的互联服务。", "继续") {
@@ -211,9 +219,18 @@ internal fun App(session: Transfers, updates: Updates, activity: MainActivity) {
                 entry<Route.Home> {
                     val current by session.state.collectAsState()
                     val fresh by updates.state.collectAsState()
-                    Home(current, fresh.found, updates::show, session, activity, page, settings = { if (Route.Settings !in stack) stack.add(Route.Settings) }) { peer ->
-                        if (current.files.isEmpty()) target = peer else session.send(peer.id)
-                    }
+                    MainTabs(
+                        state = current,
+                        found = fresh.found,
+                        showUpdate = updates::show,
+                        session = session,
+                        activity = activity,
+                        page = page,
+                        settings = { if (Route.Settings !in stack) stack.add(Route.Settings) },
+                        openAddon = { id -> val route = Route.Addon(id); if (route !in stack) stack.add(route) },
+                        ask = { question = it },
+                        openPeer = { peer -> if (current.files.isEmpty()) target = peer else session.send(peer.id) },
+                    )
                 }
                 entry<Route.Settings> {
                     val current by session.state.collectAsState()
@@ -230,6 +247,7 @@ internal fun App(session: Transfers, updates: Updates, activity: MainActivity) {
             }
         }
         IncomingDialog(state, session, page)
+        AlertPromptDialog(state, session, page)
         TextDialog(state, session, activity, page)
         PickSheet(target, activity, page) { target = null }
         AlbumSheet(state.albums, page, activity::choose, session::closeAlbums)
@@ -243,21 +261,100 @@ internal fun App(session: Transfers, updates: Updates, activity: MainActivity) {
     }
 }
 
+private enum class MainTab { SHARE, HUB, HISTORY }
+
 @Composable
-private fun Home(state: TransferState, found: Release?, showUpdate: () -> Unit, session: Transfers, activity: MainActivity, page: LayerBackdrop,
-                 settings: () -> Unit, open: (Peer) -> Unit) {
-    val scroll = MiuixScrollBehavior()
+private fun MainTabs(
+    state: TransferState,
+    found: Release?,
+    showUpdate: () -> Unit,
+    session: Transfers,
+    activity: MainActivity,
+    page: LayerBackdrop,
+    settings: () -> Unit,
+    openAddon: (String) -> Unit,
+    ask: (Question) -> Unit,
+    openPeer: (Peer) -> Unit,
+) {
+    val hubEntries = remember(session.addonEntries) {
+        session.addonEntries.filter { it.placement == AddonPlacement.HUB && it.hubContent != null }.sortedBy { it.hubOrder }
+    }
+    val banners = remember(session.addonEntries) {
+        session.addonEntries.mapNotNull { it.banner }
+    }
+    val tabs = remember(hubEntries) {
+        if (hubEntries.isEmpty()) listOf(MainTab.SHARE, MainTab.HISTORY)
+        else listOf(MainTab.SHARE, MainTab.HUB, MainTab.HISTORY)
+    }
+    var selected by remember { mutableStateOf(MainTab.SHARE) }
+    val activeTab = if (selected in tabs) selected else MainTab.SHARE
+    val selectedIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
     val content = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val hasCapsule = state.transfer?.let { it.phase != Phase.ASKING && !it.readable } == true
+    val barPadding = PaddingValues(bottom = bottomInset + if (hasCapsule) 168.dp else 96.dp)
+
+    Box(Modifier.fillMaxSize()) {
+        when (activeTab) {
+            MainTab.SHARE -> Home(state, found, showUpdate, session, activity, page, content, barPadding, settings, openPeer)
+            MainTab.HUB -> HubPage(hubEntries, content, barPadding, settings, openAddon)
+            MainTab.HISTORY -> HistoryPage(state, hubEntries.isNotEmpty(), content, barPadding, session, activity, settings, ask)
+        }
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottomInset + 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            banners.forEach { banner ->
+                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    banner(openAddon)
+                }
+            }
+            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                TransferCapsule(state, session, activity, content)
+            }
+            GlassNavigationBar(
+                items = tabs.map { tab ->
+                    when (tab) {
+                        MainTab.SHARE -> GlassNavigationItem(Icons.Share, "互传", "互传")
+                        MainTab.HUB -> GlassNavigationItem(Icons.Connections, "互联", "互联")
+                        MainTab.HISTORY -> GlassNavigationItem(Icons.Recent, "记录", "记录")
+                    }
+                },
+                selectedIndex = selectedIndex,
+                onSelect = { selected = tabs[it] },
+                backdrop = content,
+                modifier = Modifier.padding(horizontal = 12.dp),
+                defaultWindowInsetsPadding = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Home(
+    state: TransferState,
+    found: Release?,
+    showUpdate: () -> Unit,
+    session: Transfers,
+    activity: MainActivity,
+    page: LayerBackdrop,
+    content: LayerBackdrop,
+    bottomPadding: PaddingValues,
+    settings: () -> Unit,
+    open: (Peer) -> Unit,
+) {
+    val scroll = MiuixScrollBehavior()
     Scaffold(
         topBar = {
             GlassTopAppBar(title = "Hymony", scrollBehavior = scroll, backdrop = content, progressiveBlur = true, actions = {
                 GlassIconButton(settings) { Icon(Icons.Settings, "设置", Modifier.size(24.dp)) }
             })
         },
-        floatingToolbar = { TransferCapsule(state, session, activity, content) }
+        contentWindowInsets = WindowInsets(0),
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize().layerBackdrop(content).nestedScroll(scroll.nestedScrollConnection),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 108.dp)) {
+            contentPadding = PaddingValues(top = padding.calculateTopPadding() + 12.dp, bottom = bottomPadding.calculateBottomPadding() + 24.dp)) {
             state.blocker?.let { blocker ->
                 item(key = "blocker") { BlockerCard(blocker) { activity.resolve(blocker) } }
             }
@@ -281,14 +378,6 @@ private fun Home(state: TransferState, found: Release?, showUpdate: () -> Unit, 
                         Orbit(Modifier.padding(end = 28.dp).size(14.dp))
                 }
                 PeersCard(state, open)
-            }
-            if (state.recent.isNotEmpty()) item(key = "recent") {
-                SmallTitle("最近收到")
-                LazyRow(contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(state.recent) { saved ->
-                        Thumb(saved.uri, saved.name, 104.dp) { activity.open(saved.viewer(activity)) }
-                    }
-                }
             }
         }
     }
@@ -365,7 +454,7 @@ private fun FilesCard(state: TransferState, session: Transfers) = Card(card) {
 }
 
 @Composable
-private fun Thumb(uri: Uri, name: String, size: Dp = 84.dp, open: (() -> Unit)? = null) {
+internal fun Thumb(uri: Uri, name: String, size: Dp = 84.dp, open: (() -> Unit)? = null) {
     val resolver = LocalContext.current.contentResolver
     val image by produceState<Bitmap?>(null, uri) {
         // Providers may refuse or fail to draw a preview; the file icon stays then.
@@ -556,6 +645,27 @@ private fun IncomingDialog(state: TransferState, session: Transfers, backdrop: L
             GlassDialogButton({ session.answer(false) }, Modifier.weight(1f)) { Text("拒绝（$left）") }
             GlassDialogButton({ session.answer(true) }, Modifier.weight(1f), role = GlassDialogButtonRole.Primary) { Text("接收") }
         }
+    }
+}
+
+/** High-priority foreground alert dialog (e.g., peer ringing this device to find it). */
+@Composable
+private fun AlertPromptDialog(state: TransferState, session: Transfers, backdrop: LayerBackdrop) {
+    val active = state.alert
+    var shown by remember { mutableStateOf(active) }
+    if (active != null) shown = active
+    GlassDialog(
+        show = active != null,
+        backdrop = backdrop,
+        onDismissRequest = session::triggerAlertAction,
+        title = shown?.title,
+        summary = shown?.summary,
+    ) {
+        GlassDialogButton(
+            onClick = session::triggerAlertAction,
+            modifier = Modifier.fillMaxWidth(),
+            role = GlassDialogButtonRole.Primary,
+        ) { Text(shown?.actionLabel.orEmpty()) }
     }
 }
 

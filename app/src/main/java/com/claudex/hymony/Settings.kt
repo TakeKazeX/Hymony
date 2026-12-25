@@ -33,6 +33,7 @@ import top.yukonga.miuix.kmp.preference.RadioButtonLocation
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import com.claudex.hymony.addons.AddonPlacement
 import com.claudex.hymony.ble.Radio
 
 /** [page] is the recording of the whole window, which the menus blur. */
@@ -63,9 +64,10 @@ internal fun SettingsPage(state: TransferState, session: Transfers, updates: Upd
                     ArrowPreference(title = "设备类型", endActions = { Value(state.type.label) }, enabled = !state.busy, onClick = chooseType)
                 }
             }
-            if (session.addonEntries.isNotEmpty()) {
+            val settingsAddons = session.addonEntries.filter { it.placement == AddonPlacement.SETTINGS }
+            if (settingsAddons.isNotEmpty()) {
                 item(key = "addons") {
-                    session.addonEntries.forEach { entry ->
+                    settingsAddons.forEach { entry ->
                         SmallTitle(entry.sectionTitle)
                         Card(card) {
                             ArrowPreference(title = entry.title, summary = entry.summary(), onClick = { openAddon(entry.id) })

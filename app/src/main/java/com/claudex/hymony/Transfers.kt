@@ -28,6 +28,9 @@ import androidx.annotation.DrawableRes
 import com.claudex.hymony.addons.AddonEntry
 import com.claudex.hymony.addons.AddonHost
 import com.claudex.hymony.addons.AddonRegistry
+import com.claudex.hymony.addons.AlertPrompt
+import com.claudex.hymony.addons.HistoryEvent
+import com.claudex.hymony.addons.HistoryKind
 import com.claudex.hymony.addons.LanPeer
 import com.claudex.hymony.ecology.addressTowards
 import java.net.InetAddress
@@ -48,6 +51,7 @@ import java.nio.file.Files
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Date
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -155,7 +159,7 @@ data class TransferState(
     val foreground: Boolean = false, val scanning: Boolean = false, val name: String = "",
     val systemName: String = "",
     val blocker: Blocker? = null, val peers: List<Peer> = emptyList(), val files: List<Picked> = emptyList(),
-    val transfer: Transfer? = null, val recent: List<Saved> = emptyList(), val notice: String = "",
+    val transfer: Transfer? = null, val alert: AlertPrompt? = null, val recent: List<Saved> = emptyList(), val history: List<HistoryEvent> = emptyList(), val notice: String = "",
     val access: Access, val checking: Boolean = false, val authorization: String = "",
     val type: DeviceType = DeviceType.PHONE, val fixed: Boolean = true, val tuned: Boolean = true, val identity: String = "",
     val audience: Audience, val until: Long, val shared: List<SharedDevice>,
@@ -210,6 +214,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     private val addresses = AddressAccess(app)
     private val devices = SharedDevices(app)
     private val avatars = Avatars(app)
+    private val historyStore = HistoryStore(File(app.filesDir, "history.json"))
     val styles = Style.entries.filter {
         when (it) {
             Style.ISLAND -> islandSupported(app)
@@ -243,6 +248,9 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
             override fun log(message: String) = Journal.i(message)
             override fun addressTowards(target: InetAddress): InetAddress? =
                 com.claudex.hymony.ecology.addressTowards(target)
+            override fun record(event: HistoryEvent) = recordEvent(event)
+            override fun showAlert(alert: AlertPrompt) = this@Transfers.showAlert(alert)
+            override fun dismissAlert(id: String) = this@Transfers.dismissAlert(id)
         })
     }
     /** Whether the current incoming session already has a card, which later errors must not replace. */
@@ -262,6 +270,10 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         ble.avatar = avatars.own
         ble.tuned = state.value.tuned
         scope.launch { loadAvatars() }
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { historyStore.load() }
+            state.update { it.copy(history = loaded) }
+        }
         state.update { it.copy(identity = identity.label, unrestricted = exempt()) }
         if (state.value.audience == Audience.SHORT && state.value.until <= System.currentTimeMillis()) save(afterwards)
         val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
@@ -547,10 +559,77 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     private fun change(edit: (Transfer) -> Transfer) =
         state.update { s -> if (s.transfer?.active == true) s.copy(transfer = edit(s.transfer)) else s }
 
-    private fun fail(message: String?) = change {
-        // Exceptions raised by the platform carry English texts that mean nothing to the user.
-        val text = message?.takeIf { text -> text.any { it in '\u4e00'..'\u9fa5' } } ?: "连接中断，请重试"
-        it.copy(phase = Phase.FAILED, message = text)
+    fun recordEvent(event: HistoryEvent) {
+        val updated = historyStore.append(event)
+        state.update { it.copy(history = updated) }
+    }
+
+    fun clearHistory() {
+        val updated = historyStore.clear()
+        state.update { it.copy(history = updated) }
+    }
+
+    fun showAlert(alert: AlertPrompt) {
+        state.update { it.copy(alert = alert) }
+    }
+
+    fun dismissAlert(id: String) {
+        state.update { if (it.alert?.id == id) it.copy(alert = null) else it }
+    }
+
+    fun triggerAlertAction() {
+        val active = state.value.alert ?: return
+        state.update { it.copy(alert = null) }
+        active.onAction()
+    }
+
+    private fun recordTransfer(transfer: Transfer, failed: Boolean = false, reason: String = "") {
+        val kind = when {
+            transfer.link != null -> HistoryKind.LINK
+            transfer.text != null -> HistoryKind.TEXT
+            else -> HistoryKind.FILE
+        }
+        val title = when {
+            transfer.link != null -> transfer.link
+            transfer.text != null -> transfer.text.trim().lineSequence().firstOrNull().orEmpty().take(60).ifEmpty { "文字" }
+            transfer.names.size == 1 -> transfer.names.first().substringAfterLast('/')
+            transfer.names.isNotEmpty() -> amount(transfer.names, transfer.count).trim()
+            else -> "传输"
+        }
+        val detail = when {
+            failed -> reason.ifEmpty { "传输失败" }
+            transfer.link != null -> "链接"
+            transfer.text != null -> "${transfer.text.length} 字"
+            else -> ""
+        }
+        recordEvent(
+            HistoryEvent(
+                id = UUID.randomUUID().toString(),
+                kind = kind,
+                outgoing = transfer.sending,
+                peer = transfer.peer,
+                title = title,
+                detail = detail,
+                bytes = if (kind == HistoryKind.FILE) transfer.total else 0L,
+                failed = failed,
+                uri = transfer.saved.firstOrNull()?.uri?.toString(),
+                text = transfer.text,
+                link = transfer.link,
+                targetId = transfer.target.takeIf { it.isNotEmpty() && transfer.sending },
+            )
+        )
+    }
+
+    private fun fail(message: String?) {
+        var recorded: Pair<Transfer, String>? = null
+        change {
+            // Exceptions raised by the platform carry English texts that mean nothing to the user.
+            val text = message?.takeIf { text -> text.any { it in '\u4e00'..'\u9fa5' } } ?: "连接中断，请重试"
+            val updated = it.copy(phase = Phase.FAILED, message = text)
+            recorded = updated to text
+            updated
+        }
+        recorded?.let { (transfer, text) -> recordTransfer(transfer, failed = true, reason = text) }
     }
 
     /** Removes the card of a finished transfer. */
@@ -715,7 +794,10 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
             discard(dir)
             when {
                 error == null -> {
-                    state.value.transfer?.let { remember(it.peer, confirmed = false, avatar) }
+                    state.value.transfer?.let {
+                        remember(it.peer, confirmed = false, avatar)
+                        recordTransfer(it.copy(phase = Phase.DONE, bytes = it.total))
+                    }
                     state.update {
                         // Other devices may still wait for the same files, and others may be chosen by now.
                         val done = it.files === running?.files && it.queue.none { next -> next.files === it.files } &&
@@ -842,7 +924,10 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     }
     override fun onProgress(percent: Int, bytes: Long, total: Long) = change { it.copy(bytes = bytes) }
     override fun onDone(count: Int) {
-        state.value.transfer?.let { remember(it.peer, confirmed = true) }
+        state.value.transfer?.let {
+            remember(it.peer, confirmed = true)
+            recordTransfer(it.copy(phase = Phase.DONE, bytes = it.total))
+        }
         change { it.copy(phase = Phase.DONE, bytes = it.total) }
     }
 
@@ -852,7 +937,13 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         val incoming = Transfer(false, sender.ifBlank { "附近设备" }, listOf(TEXT_FILE), 0, Phase.DONE,
             changed = state.value.shared.any { it.differs(ids, key) }, text = link.text, link = link.url)
         reported = true
-        state.update { if (it.busy || !it.visible) it else it.copy(transfer = incoming) }
+        state.update {
+            if (it.busy || !it.visible) it
+            else {
+                recordTransfer(incoming)
+                it.copy(transfer = incoming)
+            }
+        }
     }
 
     override fun onError(code: Int, message: String?) {

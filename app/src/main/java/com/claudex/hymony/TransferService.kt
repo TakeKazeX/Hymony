@@ -14,6 +14,7 @@ import android.os.Build.VERSION_CODES.BAKLAVA
 import android.os.Build.VERSION_CODES_FULL
 import android.text.format.Formatter
 import androidx.annotation.ChecksSdkIntAtLeast
+import com.claudex.hymony.addons.AlertPrompt
 import com.claudex.hymony.dtcp.textFiles
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -23,6 +24,7 @@ private const val STATUS = 1
 /** The notification with incoming requests and results. */
 internal const val RESULT = 2
 private const val PROGRESS = 3
+private const val ALERT = 4
 /** Apart from the others, so that it can be hidden without losing the progress of transfers. */
 internal const val VISIBLE = "visible"
 private const val ONGOING = "ongoing"
@@ -31,6 +33,7 @@ private const val ACCEPT = "com.claudex.hymony.ACCEPT"
 private const val REJECT = "com.claudex.hymony.REJECT"
 private const val CANCEL = "com.claudex.hymony.CANCEL"
 private const val COPY = "com.claudex.hymony.COPY"
+private const val ALERT_ACTION = "com.claudex.hymony.ALERT_ACTION"
 
 /** Counts files the way people name them: photos, videos, or just files. There can be more than the known [names]. */
 internal fun amount(names: List<String>, count: Int = names.size): String {
@@ -148,6 +151,32 @@ class Notices(private val app: Hymony) {
             app.transfers.state.map { Triple(it.transfer, it.foreground, it.style) }.distinctUntilChanged()
                 .collect { (transfer, foreground, style) -> show(transfer, foreground, style) }
         }
+        CoroutineScope(Dispatchers.Main).launch {
+            app.transfers.state.map { Triple(it.alert, it.foreground, it.style) }.distinctUntilChanged()
+                .collect { (alert, foreground, style) -> showAlert(alert, foreground, style) }
+        }
+    }
+
+    private fun showAlert(alert: AlertPrompt?, foreground: Boolean, style: Style) {
+        if (alert == null || foreground) return manager.cancel(ALERT)
+        val channel = if (style == Style.ISLAND) ONGOING else EVENTS
+        val stop = action(app, alert.actionLabel, ALERT_ACTION)
+        val notice = Notification.Builder(app, channel)
+            .setSmallIcon(R.drawable.ic_transfer)
+            .setContentTitle(alert.title)
+            .setContentText(alert.summary)
+            .setContentIntent(home(app))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(stop)
+        when (style) {
+            Style.ISLAND -> notice.alertIsland(app, alert, stop)
+            Style.LIVE -> if (liveSupported()) {
+                notice.setRequestPromotedOngoing(true).setShortCriticalText(alert.badge)
+            }
+            Style.PLAIN -> Unit
+        }
+        manager.notify(ALERT, notice.build())
     }
 
     private fun show(transfer: Transfer?, foreground: Boolean, style: Style) {
@@ -252,6 +281,7 @@ class TransferService : Service() {
             REJECT -> transfers.answer(false)
             CANCEL -> transfers.cancel()
             COPY -> transfers.copy()
+            ALERT_ACTION -> transfers.triggerAlertAction()
         }
         // Without the exemption the system would not let a service it starts again go to the foreground.
         return if (transfers.state.value.unrestricted) START_STICKY else START_NOT_STICKY
