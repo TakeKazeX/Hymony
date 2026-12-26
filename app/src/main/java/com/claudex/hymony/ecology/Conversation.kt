@@ -10,7 +10,6 @@ import java.security.MessageDigest
 import java.security.PublicKey
 import java.security.spec.MGF1ParameterSpec
 import java.security.spec.X509EncodedKeySpec
-import java.util.HexFormat
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.OAEPParameterSpec
@@ -64,7 +63,7 @@ private val OAEP = OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256
 /** What two devices tell each other before and while files go over other connections. Used from one thread, except for [cancel]. */
 internal class Conversation(val courier: Courier, private val identity: Identity, private val sends: Boolean,
                             val trace: (String) -> Unit) {
-    private val hash = HexFormat.of().withUpperCase().formatHex(identity.hash)
+    private val hash = identity.hash.toHexString(HexFormat.UpperCase)
     /** The first bytes of the hash, with each two swapped as they come out of the advertised service ids. */
     val id = hash.lowercase().take(12).chunked(4).joinToString("") { it.drop(2) + it.take(2) }
     /** The key both sides agreed on. */
@@ -236,7 +235,7 @@ internal class Conversation(val courier: Courier, private val identity: Identity
 
     private fun meet(encoded: ByteArray?): PublicKey {
         if (encoded == null) throw IOException("对方没有给出公钥")
-        peerKey = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(encoded))
+        peerKey = MessageDigest.getInstance("SHA-256").digest(encoded).toHexString()
         return KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(encoded))
     }
 
@@ -275,7 +274,7 @@ internal class Conversation(val courier: Courier, private val identity: Identity
         val own = Random.nextLong(1, Long.MAX_VALUE)
         fun send(type: Int, sequence: Long) {
             val body = if (type == Meta.ANSWER) "META_DEVICE_INFO_ACK".toByteArray() + 0 else json("DEVICE_NAME" to "Hymony",
-                "DEVICE_TYPE_ID" to 20, "META_NODE_ID" to HexFormat.of().formatHex(nonce(32)), "FLAG" to 100).encode()
+                "DEVICE_TYPE_ID" to 20, "META_NODE_ID" to nonce(32).toHexString(), "FLAG" to 100).encode()
             courier.meta(Meta(type, 5, sequence, 0, box.seal(body)))
         }
         val started = now()

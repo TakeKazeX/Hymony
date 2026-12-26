@@ -3,6 +3,8 @@ package com.claudex.hymony.p2p
 import android.content.Context
 import android.net.*
 import android.net.wifi.WifiNetworkSpecifier
+import android.os.Build.VERSION.SDK_INT
+import android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 import android.os.Handler
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -23,7 +25,7 @@ internal class StationLink(context: Context) {
         val specifier = WifiNetworkSpecifier.Builder().setSsid(ssid).setWpa2Passphrase(passphrase)
         // Together with the name this lets the system remember that the user allowed the network.
         if (bssid != null) specifier.setBssid(MacAddress.fromString(bssid))
-        if (frequency > 0) specifier.setPreferredChannelsFrequenciesMhz(intArrayOf(frequency))
+        if (frequency > 0 && SDK_INT >= UPSIDE_DOWN_CAKE) specifier.setPreferredChannelsFrequenciesMhz(intArrayOf(frequency))
         val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .setNetworkSpecifier(specifier.build()).build()

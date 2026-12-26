@@ -2,7 +2,6 @@ package com.claudex.hymony.ble
 
 import com.claudex.hymony.DeviceType
 import com.claudex.hymony.protocol.*
-import java.util.HexFormat
 
 internal data class Beacon(val id: String, val name: String?, val type: DeviceType?)
 
@@ -28,7 +27,7 @@ internal object Radio {
     /** The id of the device looking for receivers, written as in the handshake. */
     fun seeker(primary: ByteArray): String? {
         if (primary.size < 9 || search.indices.any { primary[it].toInt() and searchMask[it].toInt() != search[it].toInt() }) return null
-        return blocks(primary, 9)[0]?.takeIf { it.size == 6 }?.let(HexFormat.of().withUpperCase()::formatHex)
+        return blocks(primary, 9)[0]?.takeIf { it.size == 6 }?.toHexString(HexFormat.UpperCase)
     }
 
     /** The service id that tells other devices with Hymony the exact type, which the advertisement cannot. */
@@ -44,7 +43,7 @@ internal object Radio {
         // Earlier versions of Hymony send 11 for desktops and 12 for laptops.
         val kind = if (code == 11 || code == 12) DeviceType.COMPUTER
             else DeviceType.entries.run { find { mark(it) in services } ?: find { it.code == code } }
-        return Beacon(HexFormat.of().formatHex(id), values[2]?.let(::text) ?: values[3]?.let(::text), kind)
+        return Beacon(id.toHexString(), values[2]?.let(::text) ?: values[3]?.let(::text), kind)
     }
 
     fun compact(data: ByteArray): Beacon? {
@@ -57,7 +56,7 @@ internal object Radio {
         val id = data.copyOfRange(offset, offset + 8)
         if (id.all { it == id.first() }) return null
         val name = if (offset == 8 && data.size > 19) text(data.copyOfRange(19, data.size)) else null
-        return Beacon(HexFormat.of().formatHex(id), name, null)
+        return Beacon(id.toHexString(), name, null)
     }
 
     /**
@@ -73,7 +72,7 @@ internal object Radio {
             DeviceType.COMPUTER.code -> DeviceType.MAC
             else -> null
         }
-        return Beacon(HexFormat.of().formatHex(id), name?.trim()?.takeIf(String::isNotEmpty), type)
+        return Beacon(id.toHexString(), name?.trim()?.takeIf(String::isNotEmpty), type)
     }
 
     fun announce(identity: Identity, type: DeviceType, search: Boolean, receive: Boolean): ByteArray {

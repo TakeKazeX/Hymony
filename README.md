@@ -2,7 +2,7 @@
   <img src=".github/hymony.svg" width="88" height="88" alt="">
   <h1>Hymony</h1>
   <p><strong>让 Android 手机用上鸿蒙分享</strong></p>
-  <p>在 Android 14 及以上设备安装 Hymony，华为设备用系统自带的鸿蒙分享即可。</p>
+  <p>在 Android 13 及以上设备安装 Hymony，华为设备用系统自带的鸿蒙分享即可。</p>
   <p>
     <a href="GUIDE.md">常见问题</a> ·
     <a href="GUIDE.md#构建">从源码构建</a> ·

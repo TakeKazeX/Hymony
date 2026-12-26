@@ -9,7 +9,6 @@ import java.security.MessageDigest
 import java.security.PublicKey
 import java.security.spec.MGF1ParameterSpec
 import java.security.spec.X509EncodedKeySpec
-import java.util.HexFormat
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.OAEPParameterSpec
@@ -25,7 +24,7 @@ internal class Identity(
     /** In the network, devices of other systems only get files when their hash belongs to their key. */
     val hash = fingerprint.copyOf(8)
     val id = hash.copyOf(6)
-    val summary = HexFormat.of().withUpperCase().formatHex(id).toByteArray()
+    val summary = id.toHexString(HexFormat.UpperCase).toByteArray()
 }
 
 private fun Key.envelope(data: ByteArray) = Cipher.getInstance("RSA/ECB/OAEPPadding").run {
@@ -114,7 +113,7 @@ internal class Nearby(
                     require(agreed && peer == null)
                     val publicKey = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(value))
                     peer = publicKey
-                    peerKey = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value))
+                    peerKey = MessageDigest.getInstance("SHA-256").digest(value).toHexString()
                     if (tag == 9) answer(10, identity.keys.public.encoded)
                     else {
                         val request = nonce(if (peerVersion > 4) 48 else 16)

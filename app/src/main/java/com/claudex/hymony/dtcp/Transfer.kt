@@ -96,7 +96,7 @@ private fun DataInputStream.readOffer(counts: Boolean): Offer {
     if (preview == 1 && counts) {
         val length = readInt()
         if (length !in 0..1024) throw IOException("预览信息无效")
-        skipNBytes(length.toLong())
+        readFully(ByteArray(length))
     }
     val count = readInt()
     if (count !in 1..50_000) throw IOException("文件数量无效")

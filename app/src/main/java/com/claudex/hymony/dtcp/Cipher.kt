@@ -4,7 +4,6 @@ import com.claudex.hymony.protocol.nonce
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.security.GeneralSecurityException
-import java.util.HexFormat
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -15,8 +14,6 @@ class Channel(val port: Int, val key: ByteArray? = null)
 /** Wraps every line on the command connection as Huawei Share does. */
 internal class CommandCipher(key: ByteArray) {
     private companion object {
-        /** The peer reads capital digits only. */
-        val HEX: HexFormat = HexFormat.of().withUpperCase()
         val FIELD = Regex("\"(CMD_IV|CMD_CONTENT)\"\\s*:\\s*\"((?:[0-9A-Fa-f]{2})+)\"")
     }
 
@@ -30,11 +27,11 @@ internal class CommandCipher(key: ByteArray) {
     fun seal(text: String): String {
         val iv = nonce(16)
         val content = crypt(Cipher.ENCRYPT_MODE, iv, text.toByteArray())
-        return """{"CMD_IV":"${HEX.formatHex(iv)}","CMD_CONTENT":"${HEX.formatHex(content)}"}"""
+        return """{"CMD_IV":"${iv.toHexString(HexFormat.UpperCase)}","CMD_CONTENT":"${content.toHexString(HexFormat.UpperCase)}"}"""
     }
 
     fun open(line: String): String {
-        val fields = FIELD.findAll(line).associate { it.groupValues[1] to HEX.parseHex(it.groupValues[2]) }
+        val fields = FIELD.findAll(line).associate { it.groupValues[1] to it.groupValues[2].hexToByteArray() }
         val iv = fields["CMD_IV"]
         val content = fields["CMD_CONTENT"]
         if (iv == null || content == null) throw IOException("对方的命令没有加密")

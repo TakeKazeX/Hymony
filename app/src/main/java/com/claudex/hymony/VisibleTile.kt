@@ -1,5 +1,9 @@
 package com.claudex.hymony
 
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.os.Build.VERSION.SDK_INT
+import android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import kotlinx.coroutines.*
@@ -36,7 +40,15 @@ class VisibleTile : TileService() {
 
     override fun onClick() {
         val state = transfers.state.value
-        if (state.busy || !transfers.granted()) startActivityAndCollapse(home(this))
+        if (state.busy || !transfers.granted()) openApp()
         else transfers.setVisible(!state.discoverable)
+    }
+
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    private fun openApp() {
+        if (SDK_INT >= UPSIDE_DOWN_CAKE) startActivityAndCollapse(home(this))
+        else @Suppress("DEPRECATION") startActivityAndCollapse(
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        )
     }
 }

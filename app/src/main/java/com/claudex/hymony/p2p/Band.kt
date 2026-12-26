@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.wifi.WifiAvailableChannel
 import android.net.wifi.WifiManager
+import android.os.Build.VERSION.SDK_INT
+import android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 
 /** The channel every device supports. */
 internal const val BASIC = 2412
@@ -37,13 +39,16 @@ internal class Band(val channels: Set<Int> = emptySet(), val station: Int = 0) {
         @SuppressLint("MissingPermission")
         fun local(context: Context): Band {
             val wifi = context.getSystemService(WifiManager::class.java)
-            val allowed = try {
-                wifi.getAllowedChannels(FIVE_GHZ, WifiAvailableChannel.OP_MODE_WIFI_DIRECT_GO)
-            } catch (_: UnsupportedOperationException) {
-                emptyList()
-            }
+            val allowed = if (SDK_INT >= UPSIDE_DOWN_CAKE) {
+                try {
+                    wifi.getAllowedChannels(FIVE_GHZ, WifiAvailableChannel.OP_MODE_WIFI_DIRECT_GO)
+                        .map { it.frequencyMhz }
+                } catch (_: UnsupportedOperationException) {
+                    emptyList()
+                }
+            } else emptyList()
             @Suppress("DEPRECATION")
-            return usable(allowed.map { it.frequencyMhz }, wifi.connectionInfo.frequency.coerceAtLeast(0))
+            return usable(allowed, wifi.connectionInfo.frequency.coerceAtLeast(0))
         }
     }
 }

@@ -1,6 +1,6 @@
 # Hymony
 
-Hymony is an Android 14+ client for Huawei Share. The peer runs its built-in sharing service. Changes must interoperate with stock devices in both directions.
+Hymony is an Android 13+ client for Huawei Share. The peer runs its built-in sharing service. Changes must interoperate with stock devices in both directions.
 
 ## Where to work
 

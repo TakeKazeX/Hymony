@@ -5,7 +5,6 @@ import com.claudex.hymony.protocol.*
 import java.io.IOException
 import java.net.InetAddress
 import java.security.MessageDigest
-import java.util.HexFormat
 
 /** Where a device in the same network takes connections. The [id] is the same that its Bluetooth advertisements have. */
 internal data class Neighbor(val id: String, val name: String, val type: DeviceType?, val host: InetAddress, val port: Int)
@@ -37,7 +36,7 @@ internal object Discovery {
     }
 
     /** The id others see, the same as in Bluetooth advertisements. */
-    fun id(identity: Identity): String = HexFormat.of().formatHex(identity.id)
+    fun id(identity: Identity): String = identity.id.toHexString()
 
     /**
      * A search, or with [answers] the answer to one. HarmonyOS wants to know that this is another system, but the apps
@@ -73,7 +72,7 @@ internal object Discovery {
             val port = values.optString("serviceData").split(',').firstOrNull { it.startsWith("port:") }?.drop(5)?.toIntOrNull()
             // Other systems give the id they advertise, HarmonyOS what it is the hash of.
             val id = if (foreign && udid.length == 12) udid.lowercase()
-                else HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(udid.toByteArray()), 0, 6)
+                else MessageDigest.getInstance("SHA-256").digest(udid.toByteArray()).toHexString(0, 6)
             val name = values.optString("devicename").trim().filterNot(Char::isISOControl).ifEmpty { "附近设备" }
             Heard(Neighbor(id, name, type(values.optInt("type")), host, port?.takeIf { it in 1..65535 } ?: 0), values.has("coapUri"), foreign)
         } catch (_: IOException) {

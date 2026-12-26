@@ -39,7 +39,7 @@ android {
 
     defaultConfig {
         applicationId "com.claudex.hymony"
-        minSdk 34
+        minSdk 33
         targetSdk 37
         versionCode commitCount
         versionName "0.1.2"

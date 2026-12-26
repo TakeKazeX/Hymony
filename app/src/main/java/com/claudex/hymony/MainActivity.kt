@@ -9,6 +9,8 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build.VERSION.SDK_INT
+import android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -46,7 +48,9 @@ class MainActivity : ComponentActivity() {
         target = null
     }
 
-    private val media = arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED)
+    private val media = if (SDK_INT >= UPSIDE_DOWN_CAKE)
+        arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED)
+    else arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO)
     private val albums = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         // With access to selected photos only, the albums hold just those.
         if (it.containsValue(true)) session.openAlbums() else session.notice("需要照片和视频权限才能按相册分享")
