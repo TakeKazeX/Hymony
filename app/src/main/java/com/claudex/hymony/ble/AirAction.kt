@@ -207,6 +207,7 @@ internal object AirAction {
         name: String,
         type: DeviceType,
         localMac: ByteArray = ByteArray(6),
+        released: Boolean = true,
     ): AirActionBody {
         val payload = ByteArrayOutputStream()
         // 80-byte device identifier field: 64 ASCII hex chars + 16 NUL bytes.
@@ -234,7 +235,7 @@ internal object AirAction {
         val macOffsetInPayload = payload.size() + 2
         tlv(0x24, localMac.copyOf(6))
         tlv(0x28, byteArrayOf(0x0f))
-        tlv(0x30, "E7${grab.tag}01\u0000".encodeToByteArray())
+        tlv(0x30, "E7${grab.tag}${if (released) "01" else "00"}\u0000".encodeToByteArray())
 
         val payloadBytes = payload.toByteArray()
         val body = ByteArrayOutputStream()
@@ -250,7 +251,14 @@ internal object AirAction {
     }
 
     /** Sends a short burst of action frames via Root. Blocks until finished. */
-    fun send(context: Context, grab: AirGrab, identity: Identity, name: String, type: DeviceType) {
+    fun send(
+        context: Context,
+        grab: AirGrab,
+        identity: Identity,
+        name: String,
+        type: DeviceType,
+        released: Boolean = true,
+    ) {
         val freq = channelFrequency(grab.channel)
             ?: throw IOException("对方信道无效（${grab.channel}）")
         val dstMac = grab.wifiMac.lowercase()
@@ -259,10 +267,10 @@ internal object AirAction {
         val helper = File(context.applicationInfo.nativeLibraryDir, HELPER)
         if (!helper.isFile) throw IOException("缺少隔空响应组件，请重新安装应用")
 
-        val built = buildBody(grab, identity, name, type)
+        val built = buildBody(grab, identity, name, type, released = released)
         val bodyHex = built.bytes.toHexString()
         val cmd = "'${helper.absolutePath}' p2p0 $freq $dstMac $bodyHex ${built.macOffset} ${built.seqOffset} $BURST_COUNT $BURST_INTERVAL_MS"
-        Journal.i("发送隔空响应 dst=$dstMac ch=${grab.channel} ($freq MHz) tag=${grab.tag}")
+        Journal.i("发送隔空响应 dst=$dstMac ch=${grab.channel} ($freq MHz) tag=${grab.tag} rel=$released")
 
         val process = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
         try {

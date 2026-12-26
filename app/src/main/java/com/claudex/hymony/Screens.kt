@@ -57,6 +57,7 @@ import androidx.core.net.toUri
 import com.claudex.hymony.addons.AddonPlacement
 import com.claudex.hymony.ble.AirGrab
 import com.claudex.hymony.dtcp.textFiles
+import com.claudex.hymony.gesture.AirGestureMode
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -362,6 +363,23 @@ private fun Home(
             item(key = "self") { SelfCard(state, activity, page) }
             state.airGrab?.takeIf { state.airReceive && !state.busy }?.let { grab ->
                 item(key = "air-grab") { AirGrabCard(grab, state.airResponding, session::acceptAirGrab) }
+            }
+            val gestureMode = when {
+                !state.airGesture || state.busy -> null
+                state.airReceive && state.airGrab != null && !state.airResponding -> AirGestureMode.RECEIVE
+                state.airSend && state.files.isNotEmpty() && !state.airSending -> AirGestureMode.SEND
+                else -> null
+            }
+            if (gestureMode != null) {
+                item(key = "air-gesture") {
+                    AirGestureCard(
+                        mode = gestureMode,
+                        grabTag = state.airGrab?.tag,
+                        onGrab = session::startAirSend,
+                        onPreAccept = session::preAcceptAirGrab,
+                        onRelease = session::acceptAirGrab,
+                    )
+                }
             }
             // Below the first card, as the list stays where it is when something appears above.
             if (found != null) item(key = "update") {

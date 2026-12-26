@@ -169,6 +169,7 @@ data class TransferState(
     val type: DeviceType = DeviceType.PHONE, val fixed: Boolean = true, val tuned: Boolean = true, val identity: String = "",
     val airReceive: Boolean = false, val airGrab: AirGrab? = null, val airResponding: Boolean = false,
     val airSend: Boolean = false, val airSending: Boolean = false, val airSendStatus: String = "",
+    val airGesture: Boolean = false,
     val audience: Audience, val until: Long, val shared: List<SharedDevice>,
     val style: Style, val live: LiveMode = LiveMode.CONVERT, val serving: Boolean = false,
     val queue: List<Queued> = emptyList(),
@@ -217,6 +218,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         private const val HIDDEN = "hidden"
         private const val AIR_RECEIVE = "air_receive"
         private const val AIR_SEND = "air_send"
+        private const val AIR_GESTURE = "air_gesture"
     }
 
     private val prefs = app.getSharedPreferences("share", Context.MODE_PRIVATE)
@@ -238,6 +240,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         fixed = prefs.getBoolean(FIXED, true), tuned = prefs.getBoolean(TUNED, true),
         airReceive = prefs.getBoolean(AIR_RECEIVE, false),
         airSend = prefs.getBoolean(AIR_SEND, false),
+        airGesture = prefs.getBoolean(AIR_GESTURE, false),
         hidden = prefs.getBoolean(HIDDEN, false), style = prefs.getString(STYLE, null)?.let(Style::valueOf) ?: styles.first(),
         live = prefs.getString(LIVE, null)?.let(LiveMode::valueOf) ?: LiveMode.CONVERT))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -250,6 +253,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     /** One-shot auto-accept for a peer the user just tapped "接收" on via air-receive. */
     @Volatile private var pendingAirAccept: Pair<String, Long>? = null
     private var airWaiting: Job? = null
+    private var airPreJob: Job? = null
     private var airSendJob: Job? = null
     private var airListener: ActionListener? = null
     private var airSendTag: String? = null
@@ -464,6 +468,11 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         state.update { it.copy(airSend = enabled) }
     }
 
+    fun setAirGesture(enabled: Boolean) {
+        prefs.edit { putBoolean(AIR_GESTURE, enabled) }
+        state.update { it.copy(airGesture = enabled) }
+    }
+
     @Suppress("DEPRECATION")
     fun startAirSend() {
         val current = state.value
@@ -553,11 +562,29 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         state.update { it.copy(airSending = false, airSendStatus = "") }
     }
 
+    fun preAcceptAirGrab() {
+        val current = state.value
+        val grab = current.airGrab ?: return
+        if (current.busy || current.airResponding) return
+        if (current.blocker != null) return
+        airPreJob?.cancel()
+        airPreJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    AirAction.send(app, grab, identity, state.value.name, state.value.type, released = false)
+                }
+            } catch (e: IOException) {
+                Journal.w("发送隔空预响应失败", e)
+            }
+        }
+    }
+
     fun acceptAirGrab() {
         val current = state.value
         val grab = current.airGrab ?: return
         if (current.busy || current.airResponding) return
         if (current.blocker != null) return notice("请先打开蓝牙和 WLAN")
+        airPreJob?.cancel()
         airWaiting?.cancel()
         state.update { it.copy(airResponding = true) }
         airWaiting = scope.launch {

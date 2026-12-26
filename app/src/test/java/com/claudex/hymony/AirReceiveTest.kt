@@ -92,6 +92,9 @@ class AirReceiveTest {
         assertArrayEquals(byteArrayOf(0x00), tlvs[0x1c]) // isOh = 0
         assertArrayEquals(byteArrayOf(0x0f), tlvs[0x28]) // ability = 15
         assertEquals("E7A1B201\u0000", tlvs[0x30]?.decodeToString())
+
+        val preBuilt = AirAction.buildBody(grab, identity, "TestPhone", DeviceType.PHONE, localMac, released = false)
+        assertEquals("E7A1B200\u0000", preBuilt.bytes.copyOfRange(preBuilt.bytes.size - 9, preBuilt.bytes.size).decodeToString())
     }
 
     @Test
