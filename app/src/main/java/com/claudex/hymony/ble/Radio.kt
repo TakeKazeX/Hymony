@@ -48,6 +48,27 @@ internal object Radio {
         return AirGrab(id, channel, mac, tag)
     }
 
+    /** 4-char uppercase tag advertised in air-grab frames and echoed back in the peer's E7 reply. */
+    fun airGrabTag(identity: Identity): String = identity.hash.copyOf(2).toHexString(HexFormat.UpperCase)
+
+    /** Manufacturer payload (0x027D) for an active air-grab gesture. */
+    fun airGrabAdv(identity: Identity, type: DeviceType): ByteArray =
+        bytes(0x0e, 0x90 or type.shown, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x06) +
+            identity.id + bytes(0x27) + identity.contact
+
+    /** FE35 service data payload carrying the local channel, direct MAC, and active grab tag. */
+    fun airGrabResponse(channel: Int, wifiMac: ByteArray, tag: String): ByteArray {
+        val tagBytes = tag.hexToByteArray()
+        require(channel in 1..255) { "Invalid channel: $channel" }
+        require(wifiMac.size == 6) { "Invalid MAC length: ${wifiMac.size}" }
+        require(tagBytes.size == 2) { "Invalid tag: $tag" }
+        return bytes(0x0f, 0x71, 0x00, 0x0f, channel) +
+            wifiMac +
+            bytes(0x30, 0x30, 0x30, 0x30, 0x00) +
+            tagBytes +
+            bytes(0x31)
+    }
+
     /** The service id that tells other devices with Hymony the exact type, which the advertisement cannot. */
     fun mark(type: DeviceType): Int? = (0x4800 or type.code).takeIf { type.shown != type.code }
 

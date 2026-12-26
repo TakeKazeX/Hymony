@@ -9,12 +9,30 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class AirActionBody(
     val bytes: ByteArray,
     val macOffset: Int,
     val seqOffset: Int,
 )
+
+internal data class AirReply(
+    val id: String,
+    val name: String?,
+    val type: DeviceType?,
+    val channel: Int,
+    val wifiMac: String,
+    val tag: String,
+    val released: Boolean,
+    val isOh: Boolean,
+    val ability: Int,
+    val rawReply: String,
+)
+
+internal interface ActionListener {
+    fun stop()
+}
 
 /**
  * Builds and transmits the 802.11 Public Action Frame that answers an air-grab
@@ -32,6 +50,154 @@ internal object AirAction {
         channel == 14 -> 2484
         channel in 36..177 -> 5000 + channel * 5
         else -> null
+    }
+
+    fun frequencyChannel(freqMhz: Int): Int? = when {
+        freqMhz in 2412..2472 && (freqMhz - 2407) % 5 == 0 -> (freqMhz - 2407) / 5
+        freqMhz == 2484 -> 14
+        freqMhz in 5180..5885 && (freqMhz - 5000) % 5 == 0 -> (freqMhz - 5000) / 5
+        else -> null
+    }
+
+    /** Parses an incoming 802.11 Public Action body replying to an air-grab advertisement. */
+    fun parseReply(body: ByteArray): AirReply? {
+        if (body.size < 22 + 80) return null
+        if (body.copyOf(6).contentEquals(headerPrefix.copyOf(6)).not()) return null
+        if (body[7] != headerPrefix[7] || body[8] != headerPrefix[8]) return null
+        val payloadLen = readLe16(body, 20)
+        val payloadEnd = 22 + payloadLen
+        if (payloadLen < 80 || payloadEnd > body.size) return null
+
+        val tlvs = linkedMapOf<Int, ByteArray>()
+        var cursor = 22 + 80
+        while (cursor + 2 <= payloadEnd) {
+            val tag = body[cursor].toInt() and 0xff
+            val len = body[cursor + 1].toInt() and 0xff
+            cursor += 2
+            if (cursor + len > payloadEnd) break
+            tlvs[tag] = body.copyOfRange(cursor, cursor + len)
+            cursor += len
+        }
+
+        val rawReply = tlvs[0x30]?.decodeToString()?.substringBefore('\u0000')?.trim()?.uppercase()
+            ?: return null
+        if (!rawReply.startsWith("E7") || rawReply.length < 8) return null
+        val replyTag = rawReply.substring(2, 6)
+        val flag = rawReply.substring(6, 8)
+        val idBytes = tlvs[0x00]?.takeIf { it.size >= 6 } ?: return null
+        val id = idBytes.copyOf(6).toHexString(HexFormat.UpperCase)
+        val name = tlvs[0x04]?.decodeToString()?.substringBefore('\u0000')?.trim()?.takeIf(String::isNotEmpty)
+        val typeCode = tlvs[0x08]?.firstOrNull()?.toInt()?.and(0xff)
+        val type = typeCode?.let { code -> DeviceType.entries.find { it.code == code || it.shown == code } }
+        val isOh = tlvs[0x1c]?.firstOrNull() == 1.toByte()
+        val channel = tlvs[0x20]?.firstOrNull()?.toInt()?.and(0xff) ?: 0
+        val wifiMac = tlvs[0x24]?.takeIf { it.size == 6 }?.joinToString(":") { "%02x".format(it) }.orEmpty()
+        val ability = tlvs[0x28]?.firstOrNull()?.toInt()?.and(0xff) ?: 0
+        return AirReply(
+            id = id,
+            name = name,
+            type = type,
+            channel = channel,
+            wifiMac = wifiMac,
+            tag = replyTag,
+            released = flag == "01",
+            isOh = isOh,
+            ability = ability,
+            rawReply = rawReply,
+        )
+    }
+
+    /** Listens for incoming Huawei Share Public Action frames via Root until [stop] or [timeoutMs]. */
+    fun listen(
+        context: Context,
+        channel: Int,
+        timeoutMs: Long,
+        onReady: (iface: String, mac: ByteArray, roc: Boolean) -> Unit,
+        onReply: (AirReply) -> Unit,
+        onError: (String) -> Unit,
+        onClosed: () -> Unit,
+    ): ActionListener {
+        val helper = File(context.applicationInfo.nativeLibraryDir, HELPER)
+        val stopped = AtomicBoolean(false)
+        if (!helper.isFile) {
+            onError("缺少隔空组件，请重新安装应用")
+            return object : ActionListener { override fun stop() = Unit }
+        }
+
+        val freq = channelFrequency(channel) ?: 0
+        val cmd = "exec '${helper.absolutePath}' listen p2p0 $timeoutMs $freq"
+        var proc: Process? = null
+        val thread = Thread({
+            var ready = false
+            try {
+                val started = ProcessBuilder("su", "-c", cmd).start()
+                proc = started
+                val errBuf = StringBuilder()
+                val errThread = Thread({
+                    val text = runCatching {
+                        started.errorStream.bufferedReader().use { it.readText().trim() }
+                    }.getOrDefault("")
+                    errBuf.append(text)
+                }, "air-action-err").apply { isDaemon = true; start() }
+
+                started.inputStream.bufferedReader().useLines { lines ->
+                    for (raw in lines) {
+                        if (stopped.get()) break
+                        val line = raw.trim()
+                        if (line.startsWith("READY ")) {
+                            val parts = line.split(' ').associate {
+                                val k = it.substringBefore('=')
+                                val v = it.substringAfter('=', "")
+                                k to v
+                            }
+                            val iface = parts["if"].orEmpty()
+                            val macHex = parts["mac"].orEmpty().replace(":", "")
+                            val roc = parts["roc"] == "1"
+                            if (iface.isNotEmpty() && macHex.length == 12) {
+                                ready = true
+                                onReady(iface, macHex.hexToByteArray(), roc)
+                            }
+                        } else if (line.startsWith("FRAME ")) {
+                            val parts = line.split(' ', limit = 4)
+                            if (parts.size == 4) {
+                                val body = runCatching { parts[3].hexToByteArray() }.getOrNull() ?: continue
+                                val parsed = parseReply(body)
+                                if (parsed == null) {
+                                    Journal.w("隔空收到未识别帧 sa=${parts[1]} freq=${parts[2]} len=${body.size} head=${body.copyOf(minOf(32, body.size)).toHexString()} tail=${body.copyOfRange(maxOf(0, body.size - 24), body.size).toHexString()}")
+                                } else {
+                                    Journal.i("隔空收到响应帧 sa=${parts[1]} freq=${parts[2]} id=${parsed.id.takeLast(4)} tag=${parsed.tag} rel=${parsed.released} raw=${parsed.rawReply} isOh=${parsed.isOh} abl=${parsed.ability}")
+                                    onReply(parsed)
+                                }
+                            }
+                        }
+                    }
+                }
+                errThread.join(1000)
+                val code = runCatching { started.waitFor() }.getOrDefault(-1)
+                if (!stopped.get() && code != 0) {
+                    val detail = errBuf.toString().ifEmpty { "退出码 $code" }
+                    Journal.w("隔空监听失败 ($code): $detail")
+                    onError(if (!ready) "无法启动隔空监听，请检查 Root 授权和 WLAN 状态" else "隔空监听异常中断")
+                }
+            } catch (e: IOException) {
+                if (!stopped.get()) {
+                    Journal.w("隔空监听异常", e)
+                    onError("无法启动隔空监听，请检查 Root 授权")
+                }
+            } finally {
+                proc?.destroy()
+                onClosed()
+            }
+        }, "air-action-listen").apply { isDaemon = true }
+        thread.start()
+
+        return object : ActionListener {
+            override fun stop() {
+                if (!stopped.compareAndSet(false, true)) return
+                proc?.destroy()
+                thread.interrupt()
+            }
+        }
     }
 
     /** Serializes the non-HML action body; [AirActionBody.macOffset] points to the 6-byte local MAC slot. */
@@ -116,6 +282,9 @@ internal object AirAction {
         out.write(value and 0xff)
         out.write((value ushr 8) and 0xff)
     }
+
+    private fun readLe16(data: ByteArray, offset: Int): Int =
+        (data[offset].toInt() and 0xff) or ((data[offset + 1].toInt() and 0xff) shl 8)
 
     private fun trimUtf8(text: String, maxBytes: Int): ByteArray {
         var end = text.length

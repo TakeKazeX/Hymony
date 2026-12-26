@@ -56,6 +56,8 @@ internal class BleController(
     private var host: Peripheral? = null
     private var advertisingSet: AdvertisingSet? = null
     private var advertisingCallback: AdvertisingSetCallback? = null
+    private var airGrabSet: AdvertisingSet? = null
+    private var airGrabCallback: AdvertisingSetCallback? = null
     private var showSecurity = false
     private var scanner: ScanCallback? = null
     val isScanning get() = scanner != null
@@ -411,10 +413,51 @@ internal class BleController(
         broadcast()
     }
 
+    /** Starts a temporary non-connectable BLE air-grab advertisement on a dedicated advertising set. */
+    fun startAirGrab(channel: Int, wifiMac: ByteArray, tag: String, onFailed: (String) -> Unit) {
+        stopAirGrab()
+        val radio = adapter.bluetoothLeAdvertiser ?: return onFailed("无法发送隔空广播，请重新打开蓝牙")
+        val params = AdvertisingSetParameters.Builder()
+            .setLegacyMode(true)
+            .setConnectable(false)
+            .setScannable(true)
+            .setInterval(AdvertisingSetParameters.INTERVAL_LOW)
+            .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_HIGH)
+            .build()
+        val primary = AdvertiseData.Builder()
+            .addManufacturerData(0x27d, Radio.airGrabAdv(identity, type))
+            .build()
+        val response = AdvertiseData.Builder()
+            .addServiceData(share, Radio.airGrabResponse(channel, wifiMac, tag))
+            .build()
+        val callback = object : AdvertisingSetCallback() {
+            override fun onAdvertisingSetStarted(set: AdvertisingSet?, txPower: Int, status: Int) {
+                main.post {
+                    if (airGrabCallback !== this) return@post
+                    if (status != ADVERTISE_SUCCESS || set == null) {
+                        stopAirGrab()
+                        onFailed("无法发送隔空广播（$status）")
+                        return@post
+                    }
+                    airGrabSet = set
+                }
+            }
+        }
+        airGrabCallback = callback
+        radio.startAdvertisingSet(params, primary, response, null, null, callback)
+    }
+
+    fun stopAirGrab() {
+        airGrabCallback?.let { adapter.bluetoothLeAdvertiser?.stopAdvertisingSet(it) }
+        airGrabCallback = null
+        airGrabSet = null
+    }
+
     /** Releases the radios when Bluetooth goes away. */
     fun shutdown() {
         active?.finish("蓝牙已关闭")
         clearAirGrab()
+        stopAirGrab()
         stopScan()
         stopVisible()
     }

@@ -129,6 +129,9 @@ internal fun SettingsPage(state: TransferState, session: Transfers, updates: Upd
                     SwitchPreference(title = "隔空接收（Root）", checked = state.airReceive, enabled = !state.busy,
                         summary = "检测到附近设备隔空分享时显示接收按钮，需要 Root 权限",
                         onCheckedChange = session::setAirReceive)
+                    SwitchPreference(title = "隔空发送（Root）", checked = state.airSend, enabled = !state.busy,
+                        summary = "选好文件后广播隔空分享并等待附近设备响应，需要 Root 权限",
+                        onCheckedChange = session::setAirSend)
                     GlassDropdownPreference(title = "直连备用授权", summary = "无法获取直连地址，或与车机互传失败时使用", backdrop = page,
                         items = Access.entries.map(Access::label), selectedIndex = state.access.ordinal, enabled = idle,
                         onSelectedIndexChange = { session.select(Access.entries[it]) })

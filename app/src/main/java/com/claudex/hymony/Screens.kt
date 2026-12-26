@@ -472,6 +472,19 @@ private fun FilesCard(state: TransferState, session: Transfers) = Card(card) {
     else LazyRow(contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(state.files) { Thumb(it.uri, it.name.substringAfterLast('/')) }
     }
+    if (state.airSend && !state.busy) {
+        BasicComponent(
+            title = "隔空发送",
+            summary = state.airSendStatus.ifEmpty { "向附近设备广播，对方「放一放」后自动发送" },
+            endActions = {
+                TextButton(
+                    text = if (state.airSending) "停止" else "开始",
+                    onClick = if (state.airSending) session::stopAirSend else session::startAirSend,
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
+            },
+        )
+    }
 }
 
 @Composable

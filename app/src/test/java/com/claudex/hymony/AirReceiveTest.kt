@@ -7,7 +7,9 @@ import com.claudex.hymony.protocol.Identity
 import com.claudex.hymony.protocol.bytes
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AirReceiveTest {
@@ -90,5 +92,70 @@ class AirReceiveTest {
         assertArrayEquals(byteArrayOf(0x00), tlvs[0x1c]) // isOh = 0
         assertArrayEquals(byteArrayOf(0x0f), tlvs[0x28]) // ability = 15
         assertEquals("E7A1B201\u0000", tlvs[0x30]?.decodeToString())
+    }
+
+    @Test
+    fun roundTripsAirGrabEncoding() {
+        val identity = Identity()
+        val mac = "02aabbccdde0".hexToByteArray()
+        val tag = Radio.airGrabTag(identity)
+        val adv = Radio.airGrabAdv(identity, DeviceType.PHONE)
+        val rsp = Radio.airGrabResponse(40, mac, tag)
+
+        assertEquals(24, adv.size)
+        assertEquals(19, rsp.size)
+        assertEquals(
+            AirGrab(identity.id.toHexString(HexFormat.UpperCase), 40, "02:aa:bb:cc:dd:e0", tag),
+            Radio.airGrab(adv, rsp),
+        )
+    }
+
+    @Test
+    fun convertsFrequencyToChannel() {
+        assertEquals(1, AirAction.frequencyChannel(2412))
+        assertEquals(6, AirAction.frequencyChannel(2437))
+        assertEquals(14, AirAction.frequencyChannel(2484))
+        assertEquals(36, AirAction.frequencyChannel(5180))
+        assertEquals(40, AirAction.frequencyChannel(5200))
+        assertEquals(149, AirAction.frequencyChannel(5745))
+        assertNull(AirAction.frequencyChannel(0))
+        assertNull(AirAction.frequencyChannel(2413))
+        assertNull(AirAction.frequencyChannel(5000))
+    }
+
+    @Test
+    fun parsesActionReplyFrames() {
+        val peerIdentity = Identity()
+        val grab = AirGrab("010203040506", 40, "02:aa:bb:cc:dd:e0", "B472")
+        val peerMac = "7ee460ed8c0e".hexToByteArray()
+        val body = AirAction.buildBody(grab, peerIdentity, "Mate70", DeviceType.PHONE, peerMac).bytes
+
+        val released = AirAction.parseReply(body)!!
+        assertEquals(peerIdentity.id.toHexString(HexFormat.UpperCase), released.id)
+        assertEquals("Mate70", released.name)
+        assertEquals(DeviceType.PHONE, released.type)
+        assertEquals(40, released.channel)
+        assertEquals("7e:e4:60:ed:8c:0e", released.wifiMac)
+        assertEquals("B472", released.tag)
+        assertTrue(released.released)
+        assertFalse(released.isOh)
+        assertEquals(15, released.ability)
+        assertEquals("E7B47201", released.rawReply)
+
+        // Flip E7B47201 -> E7B47200 for the pre-release reply
+        val preBody = body.copyOf()
+        preBody[preBody.size - 2] = '0'.code.toByte()
+        val pre = AirAction.parseReply(preBody)!!
+        assertFalse(pre.released)
+        assertEquals("E7B47200", pre.rawReply)
+
+        // Verify real Mate 70 reply header variant (byte 6 = 0xf9 instead of 0xf5)
+        val f9Body = body.copyOf()
+        f9Body[6] = 0xf9.toByte()
+        val f9Reply = AirAction.parseReply(f9Body)!!
+        assertTrue(f9Reply.released)
+        assertEquals("E7B47201", f9Reply.rawReply)
+
+        assertNull(AirAction.parseReply(ByteArray(10)))
     }
 }

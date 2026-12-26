@@ -9,6 +9,8 @@
 #include <linux/netlink.h>
 #include <linux/nl80211.h>
 #include <net/if.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +24,12 @@
 #define MAX_FRAME_LEN (24 + MAX_BODY_LEN)
 
 static int nl_seq = 1;
+static volatile sig_atomic_t stop_listen = 0;
+
+static void handle_stop(int sig) {
+    (void)sig;
+    stop_listen = 1;
+}
 
 static int parse_mac(const char *s, uint8_t out[6]) {
     unsigned int b[6];
@@ -181,11 +189,295 @@ static int send_action_frame(int fd, int family, uint32_t ifindex, uint32_t freq
     return -ETIMEDOUT;
 }
 
+static void print_hex(const uint8_t *data, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        printf("%02x", data[i]);
+    }
+}
+
+static void handle_nl_frame(struct nlmsghdr *h, int family) {
+    if (h->nlmsg_type != (uint16_t)family) return;
+    if (h->nlmsg_len < NLMSG_HDRLEN + GENL_HDRLEN) return;
+    struct genlmsghdr *gh = (struct genlmsghdr *)((uint8_t *)h + NLMSG_HDRLEN);
+    if (gh->cmd != NL80211_CMD_FRAME) return;
+
+    uint8_t *attr = (uint8_t *)h + NLMSG_HDRLEN + GENL_HDRLEN;
+    size_t rem = h->nlmsg_len - (NLMSG_HDRLEN + GENL_HDRLEN);
+    const uint8_t *frame = NULL;
+    size_t frame_len = 0;
+    uint32_t freq = 0;
+
+    while (rem >= NLA_HDRLEN) {
+        struct nlattr *na = (struct nlattr *)attr;
+        if (na->nla_len < NLA_HDRLEN || na->nla_len > rem) break;
+        uint16_t type = na->nla_type & NLA_TYPE_MASK;
+        const uint8_t *val = attr + NLA_HDRLEN;
+        size_t vlen = na->nla_len - NLA_HDRLEN;
+        if (type == NL80211_ATTR_FRAME) {
+            frame = val;
+            frame_len = vlen;
+        } else if (type == NL80211_ATTR_WIPHY_FREQ && vlen >= 4) {
+            memcpy(&freq, val, 4);
+        }
+        size_t step = NLA_ALIGN(na->nla_len);
+        if (step > rem) break;
+        attr += step;
+        rem -= step;
+    }
+
+    if (!frame || frame_len < 25) return;
+    const uint8_t *sa = frame + 10;
+    const uint8_t *body = frame + 24;
+    size_t body_len = frame_len - 24;
+    printf("FRAME %02x:%02x:%02x:%02x:%02x:%02x %u ",
+           sa[0], sa[1], sa[2], sa[3], sa[4], sa[5], freq);
+    print_hex(body, body_len);
+    printf("\n");
+    fflush(stdout);
+}
+
+static int register_match(int fd, int family, uint32_t ifindex, const uint8_t *match, size_t mlen) {
+    uint8_t buf[512];
+    memset(buf, 0, sizeof(buf));
+    struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
+    struct genlmsghdr *gh = (struct genlmsghdr *)(buf + NLMSG_HDRLEN);
+    uint8_t *p = buf + NLMSG_HDRLEN + GENL_HDRLEN;
+    uint16_t frame_type = 0x00d0;
+
+    nlh->nlmsg_type = (uint16_t)family;
+    nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+    nlh->nlmsg_seq = (uint32_t)(nl_seq++);
+    gh->cmd = NL80211_CMD_REGISTER_FRAME;
+    gh->version = 1;
+
+    p = put_u32(p, NL80211_ATTR_IFINDEX, ifindex);
+    p = put_nlattr(p, NL80211_ATTR_FRAME_TYPE, &frame_type, sizeof(frame_type));
+    p = put_nlattr(p, NL80211_ATTR_FRAME_MATCH, match, (uint16_t)mlen);
+    nlh->nlmsg_len = (uint32_t)(p - buf);
+
+    if (send(fd, buf, nlh->nlmsg_len, 0) < 0) return -errno;
+
+    uint8_t rbuf[4096];
+    for (int tries = 0; tries < 16; tries++) {
+        struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+        if (poll(&pfd, 1, 1000) <= 0) return -ETIMEDOUT;
+        ssize_t n = recv(fd, rbuf, sizeof(rbuf), 0);
+        if (n < (ssize_t)NLMSG_HDRLEN) return -EIO;
+        for (struct nlmsghdr *h = (struct nlmsghdr *)rbuf;
+             NLMSG_OK(h, (size_t)n);
+             h = NLMSG_NEXT(h, n)) {
+            if (h->nlmsg_seq == nlh->nlmsg_seq) {
+                if (h->nlmsg_type == NLMSG_ERROR &&
+                    h->nlmsg_len >= NLMSG_HDRLEN + sizeof(struct nlmsgerr)) {
+                    struct nlmsgerr *err = (struct nlmsgerr *)NLMSG_DATA(h);
+                    return err->error;
+                }
+                return 0;
+            }
+            handle_nl_frame(h, family);
+        }
+    }
+    return -ETIMEDOUT;
+}
+
+static int register_action_rx(int fd, int family, uint32_t ifindex) {
+    static const uint8_t m_hw_pub[] = { 0x04, 0x09, 0x00, 0xe0, 0xfc };
+    static const uint8_t m_hw_vs[]  = { 0x7f, 0x00, 0xe0, 0xfc };
+    static const uint8_t m_pub_vs[] = { 0x04, 0x09 };
+    static const uint8_t m_pub[]    = { 0x04 };
+    static const uint8_t m_vs[]     = { 0x7f };
+    int ok = 0;
+    int last_err = 0;
+
+    const struct { const uint8_t *m; size_t len; } matches[] = {
+        { m_hw_pub, sizeof(m_hw_pub) },
+        { m_hw_vs, sizeof(m_hw_vs) },
+        { m_pub_vs, sizeof(m_pub_vs) },
+        { m_pub, sizeof(m_pub) },
+        { m_vs, sizeof(m_vs) },
+    };
+    for (size_t i = 0; i < sizeof(matches) / sizeof(matches[0]); i++) {
+        int rc = register_match(fd, family, ifindex, matches[i].m, matches[i].len);
+        if (rc == 0) {
+            ok++;
+        } else if (rc != -EALREADY) {
+            last_err = rc;
+        }
+    }
+    return ok > 0 ? 0 : (last_err != 0 ? last_err : -EALREADY);
+}
+
+static long now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
+static int request_roc(int fd, int family, uint32_t ifindex, uint32_t freq, uint32_t duration_ms) {
+    uint8_t buf[256];
+    memset(buf, 0, sizeof(buf));
+    struct nlmsghdr *nlh = (struct nlmsghdr *)buf;
+    struct genlmsghdr *gh = (struct genlmsghdr *)(buf + NLMSG_HDRLEN);
+    uint8_t *p = buf + NLMSG_HDRLEN + GENL_HDRLEN;
+
+    nlh->nlmsg_type = (uint16_t)family;
+    nlh->nlmsg_flags = NLM_F_REQUEST | NLM_F_ACK;
+    nlh->nlmsg_seq = (uint32_t)(nl_seq++);
+    gh->cmd = NL80211_CMD_REMAIN_ON_CHANNEL;
+    gh->version = 1;
+
+    p = put_u32(p, NL80211_ATTR_IFINDEX, ifindex);
+    p = put_u32(p, NL80211_ATTR_WIPHY_FREQ, freq);
+    p = put_u32(p, NL80211_ATTR_DURATION, duration_ms);
+    nlh->nlmsg_len = (uint32_t)(p - buf);
+
+    if (send(fd, buf, nlh->nlmsg_len, 0) < 0) return -errno;
+
+    uint8_t rbuf[4096];
+    for (int tries = 0; tries < 16; tries++) {
+        struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+        if (poll(&pfd, 1, 1000) <= 0) return -ETIMEDOUT;
+        ssize_t n = recv(fd, rbuf, sizeof(rbuf), 0);
+        if (n < (ssize_t)NLMSG_HDRLEN) return -EIO;
+        for (struct nlmsghdr *h = (struct nlmsghdr *)rbuf;
+             NLMSG_OK(h, (size_t)n);
+             h = NLMSG_NEXT(h, n)) {
+            if (h->nlmsg_seq == nlh->nlmsg_seq) {
+                if (h->nlmsg_type == NLMSG_ERROR &&
+                    h->nlmsg_len >= NLMSG_HDRLEN + sizeof(struct nlmsgerr)) {
+                    struct nlmsgerr *err = (struct nlmsgerr *)NLMSG_DATA(h);
+                    return err->error;
+                }
+                return 0;
+            }
+            handle_nl_frame(h, family);
+        }
+    }
+    return -ETIMEDOUT;
+}
+
+static int run_listen(const char *ifname, long timeout_ms, long freq) {
+    if (strlen(ifname) == 0 || strlen(ifname) >= IFNAMSIZ ||
+        timeout_ms < 1000 || timeout_ms > 120000 ||
+        (freq != 0 && (freq < 2412 || freq > 5885))) {
+        fprintf(stderr, "invalid listen arguments\n");
+        return 2;
+    }
+
+    uint32_t ifindex = if_nametoindex(ifname);
+    if (ifindex == 0 && strcmp(ifname, "p2p0") == 0) {
+        ifname = "wlan0";
+        ifindex = if_nametoindex(ifname);
+    }
+    if (ifindex == 0) {
+        fprintf(stderr, "interface not found: %s\n", ifname);
+        return 1;
+    }
+
+    uint8_t local_mac[6];
+    if (get_iface_mac(ifname, local_mac) != 0) {
+        fprintf(stderr, "failed to read mac: %s\n", strerror(errno));
+        return 1;
+    }
+
+    int fd = open_genl();
+    if (fd < 0) {
+        fprintf(stderr, "netlink open failed: %s\n", strerror(errno));
+        return 1;
+    }
+
+    int family = resolve_nl80211_family(fd);
+    if (family < 0) {
+        fprintf(stderr, "nl80211 family not found\n");
+        close(fd);
+        return 1;
+    }
+
+    int rc = register_action_rx(fd, family, ifindex);
+    if (rc != 0) {
+        fprintf(stderr, "register frame failed: %d\n", rc);
+        close(fd);
+        return 1;
+    }
+
+    signal(SIGTERM, handle_stop);
+    signal(SIGINT, handle_stop);
+
+    int roc_enabled = 0;
+    long roc_refresh_at = 0;
+    if (freq > 0) {
+        uint32_t dur = (uint32_t)(timeout_ms > 1000 ? 1000 : timeout_ms);
+        int roc_rc = request_roc(fd, family, ifindex, (uint32_t)freq, dur);
+        if (roc_rc == 0) {
+            roc_enabled = 1;
+            roc_refresh_at = now_ms() + (dur > 150 ? (long)dur - 150 : (long)dur);
+        } else {
+            fprintf(stderr, "roc warning: %d\n", roc_rc);
+            fflush(stderr);
+        }
+    }
+
+    printf("READY if=%s mac=%02x:%02x:%02x:%02x:%02x:%02x roc=%d\n",
+           ifname,
+           local_mac[0], local_mac[1], local_mac[2],
+           local_mac[3], local_mac[4], local_mac[5],
+           roc_enabled);
+    fflush(stdout);
+
+    long deadline = now_ms() + timeout_ms;
+    uint8_t rbuf[8192];
+    while (!stop_listen) {
+        long now = now_ms();
+        long rem_ms = deadline - now;
+        if (rem_ms <= 0) break;
+        if (roc_enabled && now >= roc_refresh_at) {
+            uint32_t dur = (uint32_t)(rem_ms > 1000 ? 1000 : rem_ms);
+            if (request_roc(fd, family, ifindex, (uint32_t)freq, dur) == 0) {
+                roc_refresh_at = now_ms() + (dur > 150 ? (long)dur - 150 : (long)dur);
+            } else {
+                roc_refresh_at = now_ms() + 300;
+            }
+        }
+        long wait_ms = rem_ms > 200 ? 200 : rem_ms;
+        struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+        int pr = poll(&pfd, 1, (int)wait_ms);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (pr == 0 || !(pfd.revents & POLLIN)) continue;
+
+        ssize_t n = recv(fd, rbuf, sizeof(rbuf), 0);
+        if (n < (ssize_t)(NLMSG_HDRLEN + GENL_HDRLEN)) continue;
+
+        for (struct nlmsghdr *h = (struct nlmsghdr *)rbuf;
+             NLMSG_OK(h, (size_t)n);
+             h = NLMSG_NEXT(h, n)) {
+            if (h->nlmsg_type != (uint16_t)family) continue;
+            if (h->nlmsg_len < NLMSG_HDRLEN + GENL_HDRLEN) continue;
+            struct genlmsghdr *gh = (struct genlmsghdr *)((uint8_t *)h + NLMSG_HDRLEN);
+            if (gh->cmd == NL80211_CMD_CANCEL_REMAIN_ON_CHANNEL) {
+                roc_refresh_at = now_ms();
+                continue;
+            }
+            handle_nl_frame(h, family);
+        }
+    }
+
+    close(fd);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     /*
-     * Usage: libhymony_action.so <ifname> <freq_mhz> <dst_mac> <body_hex>
-     *                            <mac_offset> <seq_offset> <count> <interval_ms>
+     * TX:     libhymony_action.so <ifname> <freq_mhz> <dst_mac> <body_hex>
+     *                             <mac_offset> <seq_offset> <count> <interval_ms>
+     * Listen: libhymony_action.so listen <ifname> <timeout_ms> [freq_mhz]
      */
+    if ((argc == 4 || argc == 5) && strcmp(argv[1], "listen") == 0) {
+        long freq = (argc == 5) ? strtol(argv[4], NULL, 10) : 0;
+        return run_listen(argv[2], strtol(argv[3], NULL, 10), freq);
+    }
     if (argc != 9) {
         fprintf(stderr, "invalid arguments\n");
         return 2;

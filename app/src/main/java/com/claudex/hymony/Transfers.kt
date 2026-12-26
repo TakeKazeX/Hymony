@@ -35,9 +35,11 @@ import com.claudex.hymony.addons.HistoryKind
 import com.claudex.hymony.addons.LanPeer
 import com.claudex.hymony.ecology.addressTowards
 import java.net.InetAddress
+import com.claudex.hymony.ble.ActionListener
 import com.claudex.hymony.ble.AirAction
 import com.claudex.hymony.ble.AirGrab
 import com.claudex.hymony.ble.BleController
+import com.claudex.hymony.ble.Radio
 import com.claudex.hymony.ble.newStoredIdentity
 import com.claudex.hymony.ble.storedIdentity
 import com.claudex.hymony.dtcp.*
@@ -166,6 +168,7 @@ data class TransferState(
     val access: Access, val checking: Boolean = false, val authorization: String = "",
     val type: DeviceType = DeviceType.PHONE, val fixed: Boolean = true, val tuned: Boolean = true, val identity: String = "",
     val airReceive: Boolean = false, val airGrab: AirGrab? = null, val airResponding: Boolean = false,
+    val airSend: Boolean = false, val airSending: Boolean = false, val airSendStatus: String = "",
     val audience: Audience, val until: Long, val shared: List<SharedDevice>,
     val style: Style, val live: LiveMode = LiveMode.CONVERT, val serving: Boolean = false,
     val queue: List<Queued> = emptyList(),
@@ -213,6 +216,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         private const val NAME = "name"
         private const val HIDDEN = "hidden"
         private const val AIR_RECEIVE = "air_receive"
+        private const val AIR_SEND = "air_send"
     }
 
     private val prefs = app.getSharedPreferences("share", Context.MODE_PRIVATE)
@@ -233,6 +237,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         type = prefs.getString(TYPE, null)?.let(DeviceType::named) ?: DeviceType.PHONE,
         fixed = prefs.getBoolean(FIXED, true), tuned = prefs.getBoolean(TUNED, true),
         airReceive = prefs.getBoolean(AIR_RECEIVE, false),
+        airSend = prefs.getBoolean(AIR_SEND, false),
         hidden = prefs.getBoolean(HIDDEN, false), style = prefs.getString(STYLE, null)?.let(Style::valueOf) ?: styles.first(),
         live = prefs.getString(LIVE, null)?.let(LiveMode::valueOf) ?: LiveMode.CONVERT))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -245,6 +250,9 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     /** One-shot auto-accept for a peer the user just tapped "接收" on via air-receive. */
     @Volatile private var pendingAirAccept: Pair<String, Long>? = null
     private var airWaiting: Job? = null
+    private var airSendJob: Job? = null
+    private var airListener: ActionListener? = null
+    private var airSendTag: String? = null
     private var preparing: Job? = null
     private var leaving: Job? = null
     private val lanPeersFlow = MutableStateFlow<List<LanPeer>>(emptyList())
@@ -448,6 +456,101 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
                 airResponding = if (enabled) it.airResponding else false,
             )
         }
+    }
+
+    fun setAirSend(enabled: Boolean) {
+        prefs.edit { putBoolean(AIR_SEND, enabled) }
+        if (!enabled) stopAirSend()
+        state.update { it.copy(airSend = enabled) }
+    }
+
+    @Suppress("DEPRECATION")
+    fun startAirSend() {
+        val current = state.value
+        if (current.files.isEmpty() || current.busy) return
+        if (current.airSending) return stopAirSend()
+        if (current.blocker != null) return notice("请先打开蓝牙和 WLAN")
+        val channel = AirAction.frequencyChannel(wifi.connectionInfo?.frequency ?: 0)
+            ?: return notice("请先连接 WLAN 后再隔空发送")
+
+        stopAirSend()
+        val tag = Radio.airGrabTag(identity)
+        airSendTag = tag
+        state.update { it.copy(airSending = true, airSendStatus = "正在启动隔空监听…") }
+        Journal.i("开始隔空发送 ch=$channel tag=$tag")
+
+        var releasedHandled = false
+        airListener = AirAction.listen(
+            context = app,
+            channel = channel,
+            timeoutMs = 30_000L,
+            onReady = { iface, mac, roc ->
+                scope.launch {
+                    if (airSendTag != tag) return@launch
+                    Journal.i("隔空监听就绪 if=$iface ch=$channel roc=$roc tag=$tag")
+                    state.update { it.copy(airSendStatus = "等待附近设备「放一放」…") }
+                    ble.startAirGrab(channel, mac, tag) { error ->
+                        stopAirSend()
+                        notice(error)
+                    }
+                }
+            },
+            onReply = { reply ->
+                scope.launch {
+                    if (airSendTag != tag || releasedHandled) return@launch
+                    val label = reply.name ?: reply.id.takeLast(4)
+                    if (!reply.released) {
+                        Journal.i("隔空发送收到预响应 peer=$label ch=${reply.channel} raw=${reply.rawReply}")
+                        state.update { it.copy(airSendStatus = "检测到 $label，等待对方松手…") }
+                        return@launch
+                    }
+                    releasedHandled = true
+                    Journal.i("隔空发送收到确认响应 peer=$label id=${reply.id.takeLast(4)} isOh=${reply.isOh} abl=${reply.ability}")
+                    ble.stopAirGrab()
+                    airListener?.stop()
+                    airListener = null
+                    state.update { it.copy(airSendStatus = "已响应，正在连接 $label…") }
+                    airSendJob = scope.launch {
+                        val deadline = SystemClock.elapsedRealtime() + 3_500L
+                        var peer = state.value.peers.firstOrNull { it.id.take(12).equals(reply.id, ignoreCase = true) }
+                        while (peer == null && SystemClock.elapsedRealtime() < deadline) {
+                            delay(250)
+                            peer = state.value.peers.firstOrNull { it.id.take(12).equals(reply.id, ignoreCase = true) }
+                        }
+                        airSendTag = null
+                        state.update { it.copy(airSending = false, airSendStatus = "") }
+                        if (peer != null) send(peer.id)
+                        else notice("已收到「$label」响应，但附近未找到可连接的分享通道")
+                    }
+                }
+            },
+            onError = { message ->
+                scope.launch {
+                    if (airSendTag != tag) return@launch
+                    Journal.w("隔空发送出错: $message")
+                    stopAirSend()
+                    notice(message)
+                }
+            },
+            onClosed = {
+                scope.launch {
+                    if (airSendTag != tag || releasedHandled) return@launch
+                    Journal.i("隔空发送超时")
+                    stopAirSend()
+                    notice("隔空发送超时，未收到接收响应")
+                }
+            },
+        )
+    }
+
+    fun stopAirSend() {
+        airSendTag = null
+        airSendJob?.cancel()
+        airSendJob = null
+        airListener?.stop()
+        airListener = null
+        ble.stopAirGrab()
+        state.update { it.copy(airSending = false, airSendStatus = "") }
     }
 
     fun acceptAirGrab() {
@@ -737,7 +840,10 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         it.copy(files = files, transfer = it.transfer?.takeIf(Transfer::active), outcomes = emptyMap())
     }
 
-    fun clear() = state.update { it.copy(files = emptyList(), outcomes = emptyMap()) }
+    fun clear() {
+        stopAirSend()
+        state.update { it.copy(files = emptyList(), outcomes = emptyMap()) }
+    }
 
     /** Sends the chosen files right away or after the running transfer. A second call takes them back out of the queue. */
     fun send(id: String) {
