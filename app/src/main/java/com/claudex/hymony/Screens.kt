@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.claudex.hymony.addons.AddonPlacement
+import com.claudex.hymony.ble.AirGrab
 import com.claudex.hymony.dtcp.textFiles
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -359,6 +360,9 @@ private fun Home(
                 item(key = "blocker") { BlockerCard(blocker) { activity.resolve(blocker) } }
             }
             item(key = "self") { SelfCard(state, activity, page) }
+            state.airGrab?.takeIf { state.airReceive && !state.busy }?.let { grab ->
+                item(key = "air-grab") { AirGrabCard(grab, state.airResponding, session::acceptAirGrab) }
+            }
             // Below the first card, as the list stays where it is when something appears above.
             if (found != null) item(key = "update") {
                 Card(card) {
@@ -396,6 +400,23 @@ private fun SelfCard(state: TransferState, activity: MainActivity, page: LayerBa
         },
         items = Audience.entries.map(Audience::label), selectedIndex = state.audience.ordinal,
         onSelectedIndexChange = { activity.setAudience(Audience.entries[it]) })
+}
+
+@Composable
+private fun AirGrabCard(grab: AirGrab, responding: Boolean, accept: () -> Unit) = Card(card) {
+    BasicComponent(
+        title = "附近有设备正在隔空分享",
+        summary = if (responding) "已响应，等待对方发送…" else "设备 ${grab.id.takeLast(4)} · 点击接收",
+        startAction = { Badge(Icons.Share, 44.dp) },
+        endActions = {
+            TextButton(
+                text = if (responding) "等待中" else "接收",
+                onClick = accept,
+                enabled = !responding,
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
+        },
+    )
 }
 
 @Composable
@@ -579,6 +600,14 @@ private fun TransferCapsule(state: TransferState, session: Transfers, activity: 
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Status(transfer)
+                transfer.preview?.image?.takeIf { !transfer.sending }?.let { thumb ->
+                    Image(
+                        remember(thumb) { thumb.asImageBitmap() },
+                        null,
+                        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
                 Column(Modifier.weight(1f)) {
                     Line(if (transfer.cancelling) "正在取消" else transfer.title, weight = FontWeight.Medium)
                     Line(transfer.detail(activity), small = true, color = faint, lines = if (transfer.phase == Phase.FAILED) 3 else 1)

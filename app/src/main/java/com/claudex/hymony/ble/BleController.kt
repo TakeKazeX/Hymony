@@ -17,6 +17,8 @@ import java.net.Socket
 
 /** How long a known device that looks for receivers keeps finding this one after it was last heard. */
 private const val ANSWER_MILLIS = 60_000L
+/** How long a detected air-grab stays visible after its last advertisement. */
+private const val AIR_GRAB_MILLIS = 6_000L
 /** A direct link takes ten seconds to open but is then up to ten times faster than a network, so it is for more than this. */
 private const val NETWORK_LIMIT = 30_000_000L
 
@@ -30,6 +32,7 @@ internal class BleController(
     /** Whether [assignAddress] works. */
     canAssign: () -> Boolean,
     private val callback: DtcpReceiver.Callback,
+    private val onAirGrab: (AirGrab?) -> Unit = {},
     private val update: (List<Peer>) -> Unit
 ) {
     private val main = Handler(context.mainLooper)
@@ -41,6 +44,15 @@ internal class BleController(
     var avatar = byteArrayOf()
     /** Whether both devices agree on the channel of the group, instead of always using the basic one. */
     var tuned = false
+    /** Whether nearby air-grab gestures are surfaced for receiving. */
+    var airReceive = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) clearAirGrab()
+        }
+    private var currentAirGrab: AirGrab? = null
+    private val airGrabExpire = Runnable { clearAirGrab() }
     private var host: Peripheral? = null
     private var advertisingSet: AdvertisingSet? = null
     private var advertisingCallback: AdvertisingSetCallback? = null
@@ -132,10 +144,10 @@ internal class BleController(
     }
 
     private fun observe(result: ScanResult) {
-        if (!result.isConnectable) return
         val record = result.scanRecord ?: return
         // The search for receivers hears more than the quiet scan in [listen], so an open app answers at once.
         hear(record)
+        if (!result.isConnectable) return
         val services = record.serviceUuids.orEmpty().map { (it.uuid.mostSignificantBits ushr 32).toInt() }
         val primary = record.getManufacturerSpecificData(0x27d) ?: record.getManufacturerSpecificData(0x9c6)
         val beacon = primary?.let { Radio.parse(it, record.getServiceData(share), services) }
@@ -353,10 +365,29 @@ internal class BleController(
 
     private var heard = 0L
 
+    private fun clearAirGrab() {
+        main.removeCallbacks(airGrabExpire)
+        if (currentAirGrab == null) return
+        currentAirGrab = null
+        onAirGrab(null)
+    }
+
     private fun hear(record: ScanRecord) {
-        val id = record.getManufacturerSpecificData(0x27d)?.let(Radio::seeker) ?: return
+        val primary = record.getManufacturerSpecificData(0x27d) ?: return
+        val id = Radio.seeker(primary) ?: return
         seekers.heard(id)
         if (isOpen && id in audience.orEmpty()) answer()
+        if (airReceive) {
+            Radio.airGrab(primary, record.getServiceData(share))?.let { grab ->
+                main.removeCallbacks(airGrabExpire)
+                main.postDelayed(airGrabExpire, AIR_GRAB_MILLIS)
+                if (grab != currentAirGrab) {
+                    Journal.i("检测到隔空分享 id=${grab.id.takeLast(4)} ch=${grab.channel} tag=${grab.tag}")
+                    currentAirGrab = grab
+                    onAirGrab(grab)
+                }
+            }
+        }
     }
 
     private fun answer() {
@@ -383,6 +414,7 @@ internal class BleController(
     /** Releases the radios when Bluetooth goes away. */
     fun shutdown() {
         active?.finish("蓝牙已关闭")
+        clearAirGrab()
         stopScan()
         stopVisible()
     }

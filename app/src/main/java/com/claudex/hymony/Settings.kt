@@ -126,6 +126,9 @@ internal fun SettingsPage(state: TransferState, session: Transfers, updates: Upd
                     SwitchPreference(title = "自动优化直连", checked = state.tuned, enabled = !state.busy,
                         summary = if (state.tuned) "按双方的 WLAN 选择更快的频段" else "始终使用兼容性最好的 2.4 GHz",
                         onCheckedChange = session::setTuned)
+                    SwitchPreference(title = "隔空接收（Root）", checked = state.airReceive, enabled = !state.busy,
+                        summary = "检测到附近设备隔空分享时显示接收按钮，需要 Root 权限",
+                        onCheckedChange = session::setAirReceive)
                     GlassDropdownPreference(title = "直连备用授权", summary = "无法获取直连地址，或与车机互传失败时使用", backdrop = page,
                         items = Access.entries.map(Access::label), selectedIndex = state.access.ordinal, enabled = idle,
                         onSelectedIndexChange = { session.select(Access.entries[it]) })

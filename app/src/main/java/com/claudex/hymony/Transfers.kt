@@ -22,6 +22,7 @@ import android.os.Build
 import android.os.Build.VERSION.SDK_INT
 import android.os.Build.VERSION_CODES.CINNAMON_BUN
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.annotation.DrawableRes
@@ -34,6 +35,8 @@ import com.claudex.hymony.addons.HistoryKind
 import com.claudex.hymony.addons.LanPeer
 import com.claudex.hymony.ecology.addressTowards
 import java.net.InetAddress
+import com.claudex.hymony.ble.AirAction
+import com.claudex.hymony.ble.AirGrab
 import com.claudex.hymony.ble.BleController
 import com.claudex.hymony.ble.newStoredIdentity
 import com.claudex.hymony.ble.storedIdentity
@@ -162,6 +165,7 @@ data class TransferState(
     val transfer: Transfer? = null, val alert: AlertPrompt? = null, val recent: List<Saved> = emptyList(), val history: List<HistoryEvent> = emptyList(), val notice: String = "",
     val access: Access, val checking: Boolean = false, val authorization: String = "",
     val type: DeviceType = DeviceType.PHONE, val fixed: Boolean = true, val tuned: Boolean = true, val identity: String = "",
+    val airReceive: Boolean = false, val airGrab: AirGrab? = null, val airResponding: Boolean = false,
     val audience: Audience, val until: Long, val shared: List<SharedDevice>,
     val style: Style, val live: LiveMode = LiveMode.CONVERT, val serving: Boolean = false,
     val queue: List<Queued> = emptyList(),
@@ -208,6 +212,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         private const val TUNED = "tuned"
         private const val NAME = "name"
         private const val HIDDEN = "hidden"
+        private const val AIR_RECEIVE = "air_receive"
     }
 
     private val prefs = app.getSharedPreferences("share", Context.MODE_PRIVATE)
@@ -227,6 +232,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         until = prefs.getLong(UNTIL, 0), shared = devices.all(),
         type = prefs.getString(TYPE, null)?.let(DeviceType::named) ?: DeviceType.PHONE,
         fixed = prefs.getBoolean(FIXED, true), tuned = prefs.getBoolean(TUNED, true),
+        airReceive = prefs.getBoolean(AIR_RECEIVE, false),
         hidden = prefs.getBoolean(HIDDEN, false), style = prefs.getString(STYLE, null)?.let(Style::valueOf) ?: styles.first(),
         live = prefs.getString(LIVE, null)?.let(LiveMode::valueOf) ?: LiveMode.CONVERT))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -236,6 +242,9 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     private val bluetooth = app.getSystemService(BluetoothManager::class.java).adapter
     private val power = app.getSystemService(PowerManager::class.java)
     @Volatile private var decision: CompletableFuture<Boolean>? = null
+    /** One-shot auto-accept for a peer the user just tapped "接收" on via air-receive. */
+    @Volatile private var pendingAirAccept: Pair<String, Long>? = null
+    private var airWaiting: Job? = null
     private var preparing: Job? = null
     private var leaving: Job? = null
     private val lanPeersFlow = MutableStateFlow<List<LanPeer>>(emptyList())
@@ -261,7 +270,9 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     private var identity = if (state.value.fixed) storedIdentity(app) else Identity()
     private val ble = BleController(app, identity, state.value.type, { group, result ->
         scope.launch { result.accept(readAddress(group)) }
-    }, addresses::assign, addresses::assignable, this) { peers ->
+    }, addresses::assign, addresses::assignable, this, { grab ->
+        state.update { it.copy(airGrab = grab) }
+    }) { peers ->
         lanPeersFlow.value = currentLanPeers()
         state.update { it.copy(peers = peers) }
     }
@@ -269,6 +280,7 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
     init {
         ble.avatar = avatars.own
         ble.tuned = state.value.tuned
+        ble.airReceive = state.value.airReceive
         scope.launch { loadAvatars() }
         scope.launch {
             val loaded = withContext(Dispatchers.IO) { historyStore.load() }
@@ -423,6 +435,49 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         prefs.edit { putBoolean(TUNED, tuned) }
         state.update { it.copy(tuned = tuned) }
         ble.tuned = tuned
+    }
+
+    fun setAirReceive(enabled: Boolean) {
+        prefs.edit { putBoolean(AIR_RECEIVE, enabled) }
+        ble.airReceive = enabled
+        if (!enabled) airWaiting?.cancel()
+        state.update {
+            it.copy(
+                airReceive = enabled,
+                airGrab = if (enabled) it.airGrab else null,
+                airResponding = if (enabled) it.airResponding else false,
+            )
+        }
+    }
+
+    fun acceptAirGrab() {
+        val current = state.value
+        val grab = current.airGrab ?: return
+        if (current.busy || current.airResponding) return
+        if (current.blocker != null) return notice("请先打开蓝牙和 WLAN")
+        airWaiting?.cancel()
+        state.update { it.copy(airResponding = true) }
+        airWaiting = scope.launch {
+            try {
+                val needsOpen = current.audience == Audience.NOBODY ||
+                    (current.audience == Audience.SHARED && current.shared.none { grab.id in it.ids })
+                if (needsOpen) {
+                    select(Audience.SHORT)
+                    delay(400)
+                }
+                pendingAirAccept = grab.id to (SystemClock.elapsedRealtime() + 15_000L)
+                withContext(Dispatchers.IO) {
+                    AirAction.send(app, grab, identity, state.value.name, state.value.type)
+                }
+                // Keep the button disabled while waiting for the peer's incoming BLE handshake.
+                delay(6_000)
+                state.update { it.copy(airResponding = false) }
+            } catch (e: IOException) {
+                pendingAirAccept = null
+                state.update { it.copy(airResponding = false) }
+                notice(e.message ?: "无法发送隔空响应")
+            }
+        }
     }
 
     fun resetIdentity() = replace { newStoredIdentity(app) }
@@ -867,19 +922,30 @@ class Transfers(private val app: Application) : DtcpReceiver.Callback {
         val (ids, key) = ble.partner
         val shared = state.value.shared
         val trusted = shared.any { it.accepts(ids, key, System.currentTimeMillis()) }
+        val airAccepted = pendingAirAccept?.let { (id, until) ->
+            SystemClock.elapsedRealtime() <= until && id in ids
+        } == true
+        if (airAccepted) {
+            pendingAirAccept = null
+            airWaiting?.cancel()
+        }
+        val autoAccept = trusted || airAccepted
         val incoming = Transfer(false, info.sender.ifBlank { "附近设备" }, info.files.map { it.fileName }, info.size,
-            if (trusted) Phase.RUNNING else Phase.ASKING, preview = info.thumbnail?.let(::preview),
+            if (autoAccept) Phase.RUNNING else Phase.ASKING, preview = info.thumbnail?.let(::preview),
             changed = shared.any { it.differs(ids, key) }, count = info.count)
         val answer = CompletableFuture<Boolean>()
         decision = answer
-        state.update { if (it.busy || !it.visible) it else it.copy(transfer = incoming) }
+        state.update {
+            if (it.busy || !it.visible) it
+            else it.copy(transfer = incoming, airResponding = false, airGrab = if (airAccepted) null else it.airGrab)
+        }
         if (state.value.transfer !== incoming) return false
         reported = true
         documents.begin(albums = info.kind == Offer.ALBUMS)
-        if (trusted) {
+        if (autoAccept) {
             // HarmonyOS sometimes misses a confirmation that comes right after previewOK and then waits forever.
             Thread.sleep(200)
-            Journal.i("自动接收 ${incoming.count} 个文件")
+            Journal.i(if (airAccepted) "隔空接收已确认，自动接收 ${incoming.count} 个文件" else "自动接收 ${incoming.count} 个文件")
             return true
         }
         return try {

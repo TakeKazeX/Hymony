@@ -3,6 +3,7 @@
 extracted/
 .gradle/
 .kotlin/
+.cxx/
 build/
 local.properties
 .DS_Store

@@ -4,6 +4,7 @@ import com.claudex.hymony.DeviceType
 import com.claudex.hymony.protocol.*
 
 internal data class Beacon(val id: String, val name: String?, val type: DeviceType?)
+data class AirGrab(val id: String, val channel: Int, val wifiMac: String, val tag: String)
 
 internal object Radio {
     private fun text(data: ByteArray) = data.decodeToString().substringBefore('\u0000')
@@ -28,6 +29,23 @@ internal object Radio {
     fun seeker(primary: ByteArray): String? {
         if (primary.size < 9 || search.indices.any { primary[it].toInt() and searchMask[it].toInt() != search[it].toInt() }) return null
         return blocks(primary, 9)[0]?.takeIf { it.size == 6 }?.toHexString(HexFormat.UpperCase)
+    }
+
+    /** Parses an active air-grab advertisement from manufacturer [primary] and FE35 [response] data. */
+    fun airGrab(primary: ByteArray, response: ByteArray?): AirGrab? {
+        val id = seeker(primary) ?: return null
+        if (response == null || response.firstOrNull()?.toInt() != 15) return null
+        val info = blocks(response, 1)[3] ?: return null
+        if (info.size < 17) return null
+        val channel = info[2].toInt() and 255
+        if (channel <= 0) return null
+        val macBytes = info.copyOfRange(3, 9)
+        if (macBytes.all { it == 0.toByte() }) return null
+        val cust = info.copyOfRange(9, 17)
+        if (cust[7] != 0x31.toByte()) return null
+        val mac = macBytes.joinToString(":") { "%02x".format(it) }
+        val tag = "%02X%02X".format(cust[5], cust[6])
+        return AirGrab(id, channel, mac, tag)
     }
 
     /** The service id that tells other devices with Hymony the exact type, which the advertisement cannot. */
